@@ -257,20 +257,23 @@
       const by = (type) => fresh(pool.filter((e) => e.type === type));
       const lu = by('luecke');
       const mc = lu.slice(3).map((e) => asChoice(e, 4)).filter(Boolean).slice(0, 1);
-      return interleave(lu.slice(0, 3).concat(by('bild').slice(0, 1), by('wahl').slice(0, 1), mc));
+      const bi = by('bild'), wa = by('wahl');
+      return interleave(lu.slice(0, 3).concat(bi.length ? bi.slice(0, 1) : wa.slice(1, 2), wa.slice(0, 1), mc));
     }
     const t = topicById(l.topic);
     if (!t) return [];
     const by = (type) => fresh(t.exercises.filter((e) => e.type === type));
     const wahl = by('wahl'), bild = by('bild'), luecke = by('luecke');
+    // Fächer ohne Bild-Aufgaben: dafür mehr Auswahl-Aufgaben
+    const pics = (a, b) => (bild.length ? bild.slice(a, b) : wahl.slice(3 + a, 3 + b));
     if (l.kind === 'choose') {
       const mc = luecke.map((e) => asChoice(e, 3)).filter(Boolean);
-      return wahl.slice(0, 2).concat(bild.slice(0, 1), mc.slice(0, 2));
+      return wahl.slice(0, 2).concat(pics(0, 1), mc.slice(0, 2));
     }
     if (l.kind === 'mixed') {
       const struct = shuffle(by('ordnen').concat(by('tabelle'))).slice(0, 1);
       const mc = luecke.map((e) => asChoice(e, 4)).filter(Boolean);
-      return shuffle(struct.concat(bild.slice(1, 3), wahl.slice(2, 3), mc.slice(2, 4)));
+      return shuffle(struct.concat(pics(1, 3), wahl.slice(2, 3), mc.slice(2, 4)));
     }
     return luecke.slice(0, 4).concat(by('antwort').slice(0, 1));
   }
@@ -510,6 +513,7 @@
       if (c === 'aufsaetze') return viewEssays(s);
       if (c === 'bilder') return parts[3] !== undefined ? viewImage(s, +parts[3]) : viewGallery(s);
       if (c === 'checkliste') return viewChecklist(s);
+      if (c === 'paragrafen') return viewParagraphs(s);
       return viewPath(s);
     }
     if (a === 'themen') return viewThemen(curSubject());
@@ -527,6 +531,7 @@
     if (a === 'klausur' && b) return viewExamStart(b);
     if (a === 'aufsatz' && b) return viewEssay(b);
     if (a === 'einstellungen') return viewSettings();
+    if (a === 'wiederholen') return startReview();
     if (a === 'session') return session && !session.ended ? renderSession() : viewPath(curSubject());
     return viewHome();
   }
@@ -543,7 +548,8 @@
       el('div', { class: 'menu-grab' }),
       row('list', 'Themen-Übersicht', '#/f/' + s.id + '/themen', '#4F5BD5'),
       s.checklist ? row('check', 'Checkliste zur Klassenarbeit', '#/f/' + s.id + '/checkliste', '#2E9D4F') : null,
-      s.gallery ? row('image', 'Alle Bilder', '#/f/' + s.id + '/bilder', '#0E9F8E') : null,
+      s.gallery ? row('image', s.galleryName || 'Alle Bilder', '#/f/' + s.id + '/bilder', '#0E9F8E') : null,
+      s.paragraphs ? row('law', 'Wichtige Paragrafen', '#/f/' + s.id + '/paragrafen', '#9C5B2E') : null,
       playlistOf(s).length ? row('play', 'Alle Videos', '#/f/' + s.id + '/videos', '#DD4238') : null,
       s.wordbank ? row('book', 'Linking words', '#/f/' + s.id + '/woerter', '#0E9F8E') : null,
       (s.exams || []).length ? row('exam', 'Probeklausur', '#/f/' + s.id + '/klausur', 'var(--navy)') : null,
@@ -593,10 +599,13 @@
           el('span', { class: 'small muted', text: c >= g ? 'Tagesziel geschafft' : 'Tagesziel: ' + c + ' von ' + g + ' Aufgaben' })),
         el('span', { class: 'tc-link' }, 'Erfolge', icon('chev'))),
       weekStrip());
+    const plan = reviewPlan();
     screen({ title: null, cls: 'home-page' }, top,
+      plan.pick.length ? reviewCard(plan) : null,
       el('div', { class: 'row-head' }, el('h2', { text: 'Deine Fächer' }), SUBJECTS.length > 1 ? el('a', { class: 'link-sm', href: '#/faecher' }, 'Ändern') : null),
       el('div', { class: 'subj-list' }, cards),
       el('div', { class: 'row-head' }, el('h2', { text: 'Heute' })),
+      plan.pick.length ? null : reviewDoneCard(plan),
       day);
   }
 
@@ -912,6 +921,121 @@
   }
 
   // =====================================================================
+  // Tägliche Wiederholung: Aufgaben von früheren Tagen, die laut Lernkartei heute wieder dran sind.
+  // Steht eine Klassenarbeit an, kommt das Fach mit der nächsten Arbeit zuerst (bis zu 7 von 10 Aufgaben).
+  // =====================================================================
+  const REVIEW_N = 10, REVIEW_FOCUS = 7, REVIEW_COLOR = '#7A52D6';
+  const WDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+  const dayDiff = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 864e5);
+  // „heute“, „morgen“, „am Montag“ (in den nächsten 6 Tagen), sonst „am 30.11.“
+  function whenText(d) {
+    const n = dayDiff(today(), d);
+    if (n === 0) return 'heute';
+    if (n === 1) return 'morgen';
+    if (n > 1 && n < 7) return 'am ' + WDAYS[new Date(d + 'T12:00:00').getDay()];
+    return 'am ' + d.slice(8, 10) + '.' + d.slice(5, 7) + '.';
+  }
+  // nächste Klassenarbeit unter den eigenen Fächern (heute oder in den nächsten 14 Tagen)
+  function nextExam() {
+    const t = today(), until = addDays(t, 14);
+    let best = null;
+    for (const s of mySubjects()) if (s.examDate && s.examDate >= t && s.examDate <= until && (!best || s.examDate < best.date)) best = { s, date: s.examDate };
+    return best;
+  }
+  // je Aufgabe die schwerste schon geübte Form: selbst tippen vor Auswahl aus 4 vor Auswahl aus 3
+  function reviewForms() {
+    const mine = new Set(mySubjects().map((s) => s.id));
+    const forms = new Map();
+    for (const id of Object.keys(P.items)) {
+      const base = id.split('~')[0];
+      const ex = EXS.get(base);
+      if (!ex || ex.type === 'schreiben') continue;
+      const tp = topicById(ex._topic);
+      if (!tp || !mine.has(tp._subject)) continue;
+      const rank = id === base ? 3 : /~w4$/.test(id) ? 2 : /~w3$/.test(id) ? 1 : 0;
+      if (!rank) continue;
+      const cur = forms.get(base);
+      if (!cur || rank > cur.rank) forms.set(base, { id, base, rank, sid: tp._subject, it: P.items[id] });
+    }
+    return [...forms.values()];
+  }
+  // heute fällig = Termin erreicht und heute noch nicht geübt (was heute falsch war, kommt morgen wieder)
+  function reviewPlan() {
+    const t = today();
+    const forms = reviewForms();
+    const due = forms.filter((f) => f.it.due && f.it.due <= t && f.it.last !== t);
+    due.forEach((f) => { f.r = Math.random(); });
+    // unsichere zuerst, dann die am längsten fälligen
+    const order = (a, b) => (a.it.box - b.it.box) || (a.it.due < b.it.due ? -1 : a.it.due > b.it.due ? 1 : 0) || (a.r - b.r);
+    const ex = nextExam();
+    const focus = ex ? due.filter((f) => f.sid === ex.s.id).sort(order) : [];
+    const rest = due.filter((f) => !ex || f.sid !== ex.s.id).sort(order);
+    const nRest = Math.min(rest.length, REVIEW_N - Math.min(focus.length, REVIEW_FOCUS));
+    const nFocus = Math.min(focus.length, REVIEW_N - nRest);
+    const tomorrow = addDays(t, 1);
+    return { due: due.length, pick: focus.slice(0, nFocus).concat(rest.slice(0, nRest)), exam: nFocus ? ex : null,
+      tomorrow: forms.filter((f) => f.it.due && f.it.due <= tomorrow).length };
+  }
+  function reviewExercise(f) {
+    const ex = EXS.get(f.base);
+    return f.rank === 3 ? ex : asChoice(ex, f.rank === 2 ? 4 : 3) || ex;
+  }
+  // die Runde: nach Fach geordnet (Fach der nächsten Arbeit zuerst), innerhalb eines Fachs die Themen gemischt
+  function reviewRound(plan) {
+    const order = plan.exam ? [plan.exam.s.id] : [];
+    for (const s of SUBJECTS) if (!order.includes(s.id)) order.push(s.id);
+    return order.flatMap((sid) => interleave(plan.pick.filter((f) => f.sid === sid).map(reviewExercise).filter(Boolean)));
+  }
+  function startReview() {
+    const plan = reviewPlan();
+    if (!plan.pick.length) { toast('Heute ist nichts zu wiederholen.'); location.replace('#/'); return; }
+    startSession(reviewRound(plan), 'Heute wiederholen', '#/', null, null, { review: true, color: REVIEW_COLOR });
+  }
+  // Startseite: oben die Karte, solange etwas fällig ist
+  function reviewCard(plan) {
+    const n = plan.pick.length;
+    return el('a', { class: 'card review-card', href: '#/wiederholen', style: { '--c': REVIEW_COLOR } },
+      el('span', { class: 'rv-row' },
+        el('span', { class: 'rv-ic' }, icon('repeat')),
+        el('span', { class: 'rv-text' }, el('b', { text: 'Heute wiederholen' }), el('span', { text: n === 1 ? '1 Aufgabe ist heute dran' : n + ' Aufgaben sind heute dran' })),
+        el('span', { class: 'sn-go' }, icon('chev'))),
+      plan.exam ? el('span', { class: 'rv-exam' }, icon('clock'), el('span', { text: 'Zuerst ' + plan.exam.s.name + ' – Arbeit ' + whenText(plan.exam.date) })) : null);
+  }
+  // Startseite unter „Heute“: geschafft oder nichts fällig, mit Ausblick auf morgen
+  function reviewDoneCard(plan) {
+    const did = !!(P.review && P.review.day === today());
+    const k = plan.tomorrow;
+    if (!did && !k) return null;
+    return el('div', { class: 'card review-card calm', style: { '--c': REVIEW_COLOR } }, el('span', { class: 'rv-row' },
+      el('span', { class: 'rv-ic' + (did ? ' ok' : '') }, icon(did ? 'check' : 'repeat')),
+      el('span', { class: 'rv-text' },
+        el('b', { text: did ? 'Wiederholung geschafft' : 'Heute nichts zu wiederholen' }),
+        el('span', { text: k ? 'Morgen ' + (k === 1 ? 'ist 1 Aufgabe' : 'sind ' + k + ' Aufgaben') + ' dran.' : 'Für heute ist alles wiederholt.' }))));
+  }
+  function renderReviewEnd() {
+    const s = session;
+    const { n, ok } = firstTryScore(s);
+    s.ended = true;
+    const t = today();
+    P.review = { day: t, rounds: (P.review && P.review.day === t ? P.review.rounds || 0 : 0) + 1 };
+    saveP();
+    const plan = reviewPlan();
+    const left = plan.due;
+    const parts = [
+      el('section', { class: 'card done-card' },
+        el('div', { class: 'eyebrow', text: 'Wiederholung' }),
+        el('div', { class: 'big', text: ok + ' von ' + n + ' richtig' }),
+        el('div', { class: 'muted small', text: 'beim ersten Versuch' }),
+        el('p', { class: 'rv-left', text: left ? 'Heute ' + (left === 1 ? 'ist noch 1 Aufgabe' : 'sind noch ' + left + ' Aufgaben') + ' dran.' : 'Für heute ist alles wiederholt.' }),
+        goalLine()),
+      ...roundMistakes(s),
+      left ? el('div', { class: 'row-btns' }, el('button', { class: 'btn ghost', onclick: () => go('#/') }, 'Fertig'),
+        el('button', { class: 'btn primary', onclick: startReview }, 'Noch eine Runde'))
+        : el('button', { class: 'btn primary block', onclick: () => go('#/') }, 'Fertig')];
+    screen({ title: 'Heute wiederholen', back: '#/', color: REVIEW_COLOR }, ...parts);
+  }
+
+  // =====================================================================
   // Runde (Level oder freies Üben)
   // =====================================================================
   let session = null;
@@ -920,11 +1044,11 @@
     const open = order.filter((e) => box(e.id) < 5);
     startSession(open.length ? open : shuffle(order), t.title, '#/t/' + t.id, t);
   }
-  function startSession(items, title, back, topic, level) {
+  function startSession(items, title, back, topic, level, extra) {
     if (!items.length) { toast('Keine Aufgaben gefunden.'); return; }
-    session = { items: items.slice(), idx: 0, title, back, topic, level: level || null, results: [], requeued: new Set(), mids: [], first: items.length };
+    session = Object.assign({ items: items.slice(), idx: 0, title, back, topic, level: level || null, results: [], requeued: new Set(), mids: [], first: items.length }, extra || {});
     // Routen, die sofort eine Runde starten, ersetzen – sonst führt „Zurück“ wieder hinein
-    if (/\/ueben$/.test(location.hash) || location.hash.startsWith('#/level/')) { history.replaceState(null, '', '#/session'); renderSession(); }
+    if (/\/ueben$/.test(location.hash) || location.hash.startsWith('#/level/') || location.hash === '#/wiederholen') { history.replaceState(null, '', '#/session'); renderSession(); }
     else if (location.hash !== '#/session') location.hash = '#/session';
     else renderSession();
   }
@@ -934,11 +1058,12 @@
     const ex = s.items[s.idx];
     const t = topicById(ex._topic) || s.topic;
     const l = s.level;
-    const col = l ? l.color : t ? colorOf(t) : '#2F7DE1';
+    const col = l ? l.color : s.color || (t ? colorOf(t) : '#2F7DE1');
     const prog = el('div', { class: 'progress-row' }, el('div', { class: 'progress' }, el('i', { style: { width: Math.max(4, Math.round(100 * s.idx / s.items.length)) + '%', background: col } })),
       el('span', { class: 'prog-n', text: (s.idx + 1) + '/' + s.items.length }));
     // die Zahl steht schon neben dem Balken
-    const sub = l ? (l.topic ? l.title + ' · ' : '') + l.name : (t && t.title !== s.title ? t.title : null);
+    // in der Wiederholung mischen sich die Fächer: Fach · Thema
+    const sub = l ? (l.topic ? l.title + ' · ' : '') + l.name : s.review && t ? (subjectById(t._subject) || {}).name + ' · ' + t.title : (t && t.title !== s.title ? t.title : null);
     const main = screen({ title: s.title, sub, back: s.back, color: col, cls: 'session' });
     main.appendChild(prog);
     let finished = false;
@@ -975,6 +1100,7 @@
     return [el('h2', { text: 'Fehler in dieser Runde' })].concat(mids.map((m) => mistakeCard(m, P.mistakes[m.id] && P.mistakes[m.id].n)));
   }
   function renderSessionEnd() {
+    if (session.review) return renderReviewEnd();
     const s = session;
     const { n, ok } = firstTryScore(s);
     s.ended = true;
@@ -1707,8 +1833,8 @@
   function viewGallery(s) {
     const list = el('div', { class: 'gallery' }, (s.gallery || []).map((g, i) => el('a', { class: 'gal-item', href: '#/f/' + s.id + '/bilder/' + i },
       figure(g.img, { small: true }), el('b', { text: g.title }))));
-    screen({ title: 'Alle Bilder', sub: s.name, back: pathHash(s), color: s.color },
-      el('p', { class: 'muted', text: 'Tippe auf ein Bild, um es groß zu sehen. Bei Zellen und Organellen gibt es Nummern mit Namen.' }), list);
+    screen({ title: s.galleryName || 'Alle Bilder', sub: s.name, back: pathHash(s), color: s.color },
+      el('p', { class: 'muted', text: s.galleryHint || 'Tippe auf ein Bild, um es groß zu sehen. Bei Zellen und Organellen gibt es Nummern mit Namen.' }), list);
   }
   function viewImage(s, i) {
     const gal = s.gallery || [];
@@ -1721,6 +1847,48 @@
       el('div', { class: 'row-btns' },
         el('button', { class: 'btn ghost', disabled: i === 0, onclick: () => to(i - 1) }, 'Zurück'),
         el('button', { class: 'btn primary', disabled: i === gal.length - 1, onclick: () => to(i + 1) }, 'Weiter')));
+  }
+  // ---------- Wichtige Paragrafen (Rechtslehre): Liste mit Suche ----------
+  function viewParagraphs(s) {
+    let onlyTop = false;
+    const search = el('input', { class: 'pg-search', type: 'search', placeholder: 'Suche, z. B. 110', autocomplete: 'off', 'aria-label': 'Paragrafen suchen' });
+    const topBtn = el('button', { class: 'btn ghost pg-top-btn', type: 'button' }, '★ Nur wichtigste');
+    const groups = (s.paragraphs || []).map((g) => {
+      const rows = g.items.map((it) => {
+        const r = el('a', { class: 'pg-row' + (it.top ? ' top' : ''), href: '#/t/' + it.topic },
+          el('span', { class: 'pg-num', text: it.p }),
+          el('span', { class: 'pg-body' }, el('b', { text: (it.top ? '★ ' : '') + it.t }), el('span', { class: 'pg-text', text: it.d })));
+        r._key = normDe(it.p + ' ' + it.t + ' ' + it.d);
+        r._top = it.top;
+        return r;
+      });
+      const sec = el('section', { class: 'card pg-group' }, el('div', { class: 'wb-head' }, el('b', { text: g.name }), el('span', { class: 'small muted', text: g.hint })),
+        el('div', { class: 'pg-list' }, rows));
+      sec._rows = rows;
+      return sec;
+    });
+    const empty = el('p', { class: 'muted pg-empty', text: 'Nichts gefunden.' });
+    const apply = () => {
+      const q = normDe(search.value);
+      let any = false;
+      for (const sec of groups) {
+        let n = 0;
+        for (const r of sec._rows) {
+          const show = (!onlyTop || r._top) && (!q || r._key.includes(q));
+          r.style.display = show ? '' : 'none';
+          if (show) n++;
+        }
+        sec.style.display = n ? '' : 'none';
+        if (n) any = true;
+      }
+      empty.style.display = any ? 'none' : '';
+    };
+    search.addEventListener('input', apply);
+    topBtn.addEventListener('click', () => { onlyTop = !onlyTop; topBtn.classList.toggle('on', onlyTop); apply(); });
+    screen({ title: 'Wichtige Paragrafen', sub: s.name, back: pathHash(s), color: s.color },
+      el('p', { class: 'muted', text: 'Begründe in der Klausur mit dem Paragrafen, z. B. „beschränkt geschäftsfähig (§ 106 BGB)“. ★ = kommt sehr wahrscheinlich dran. Tippe auf einen Paragrafen, um das Thema zu üben.' }),
+      el('div', { class: 'pg-tools' }, search, topBtn), ...groups, empty);
+    apply();
   }
   // ---------- Checkliste zur Klassenarbeit ----------
   function viewChecklist(s) {
@@ -2286,6 +2454,12 @@
       play(ids) { startSession(ids.map(exById).filter(Boolean), 'Test', '#/', null); },
       subject(sid) { P.cur = sid; saveP(); },
       confetti() { confetti(app.querySelector('.level-result') || app.querySelector('main')); },
+      // tägliche Wiederholung: fällig, Aufgaben der nächsten Runde, Fach der nächsten Arbeit, morgen fällig
+      review() { const p = reviewPlan(); return { due: p.due, ids: reviewRound(p).map((e) => e.id), exam: p.exam ? p.exam.s.id : null, tomorrow: p.tomorrow }; },
+      examDate(sid, d) { const s = subjectById(sid); if (s) s.examDate = d; },
+      when(d) { return whenText(d); },
+      // ID der Aufgabe, die in der Runde gerade zu sehen ist
+      cur() { return session && !session.ended && session.items[session.idx] ? session.items[session.idx].id : null; },
     };
     route();
   }
