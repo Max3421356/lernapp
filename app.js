@@ -533,6 +533,7 @@
     if (a === 'einstellungen') return viewSettings();
     if (a === 'wiederholen') return startReview();
     if (a === 'session') return session && !session.ended ? renderSession() : viewPath(curSubject());
+    if (a === 'schrift' && window.Hand) { Hand.init({ screen, go }); return Hand.route(parts.slice(1)); }
     return viewHome();
   }
 
@@ -606,7 +607,12 @@
       el('div', { class: 'subj-list' }, cards),
       el('div', { class: 'row-head' }, el('h2', { text: 'Heute' })),
       plan.pick.length ? null : reviewDoneCard(plan),
-      day);
+      day,
+      window.Hand ? el('div', { class: 'row-head' }, el('h2', { text: 'Werkzeuge' })) : null,
+      window.Hand ? el('a', { class: 'card tool-card', href: '#/schrift' },
+        el('span', { class: 'mi', style: { '--c': '#2F6FDE' } }, icon('pencil')),
+        el('span', { class: 'tool-t' }, el('b', { text: 'Handschrift' }), el('span', { class: 'small muted', text: 'Text in deiner Schrift – auch für GoodNotes' })),
+        icon('chev', 'chev')) : null);
   }
 
   // =====================================================================

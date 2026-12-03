@@ -1,0 +1,1567 @@
+/* Lernapp – Handschrift. Man schreibt jedes Zeichen 3× (Apple Pencil oder Finger), danach wird jeder Text in dieser Schrift
+   geschrieben: mit Überschriften, Textmarker, Unterstreichen, farbigem Stift, Listen und Tabellen. Ein Foto von einem Text wird
+   erst erkannt (Texterkennung, Tabellen mit ihren Linien) und dann genauso umgewandelt. Arbeitsblätter (PDF, Foto oder eine
+   Lernapp-Datei mit Antworten) bekommen die Antworten in deiner Schrift, das Blatt bleibt der Hintergrund. Speichern als .goodnotes (echte Stiftstriche, in GoodNotes
+   bearbeitbar) oder als PDF. Die Schrift bleibt auf dem Gerät (localStorage), man kann sie als Datei sichern. */
+(function (root) {
+  'use strict';
+  const { el, icon, toast } = root.UI;
+  const X = root.HandExport;
+  let ctx = null; // { screen, go } aus app.js
+
+  const HKEY = 'lernapp.hand.v1', OKEY = 'lernapp.handopts.v1', TKEY = 'lernapp.handtext.v1';
+  const GROUPS = [
+    ['Kleinbuchstaben', 'abcdefghijklmnopqrstuvwxyzäöüß'],
+    ['Großbuchstaben', 'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ'],
+    ['Ziffern', '0123456789'],
+    ['Satzzeichen', '.,:;!?-()"\'/+=%→'],
+  ];
+  const CHARS = GROUPS.flatMap(([, s]) => [...s]);
+  const SAMPLES = 3;
+  const NAMES = { '.': 'Punkt', ',': 'Komma', ':': 'Doppelpunkt', ';': 'Semikolon', '!': 'Ausrufezeichen', '?': 'Fragezeichen',
+    '-': 'Bindestrich', '(': 'Klammer auf', ')': 'Klammer zu', '"': 'Anführungszeichen', "'": 'Apostroph', '/': 'Schrägstrich',
+    '+': 'Plus', '=': 'Gleich', '%': 'Prozent', '→': 'Pfeil' };
+  const HINTS = { '"': 'Gilt für „ und “. Schreib es so, wie du es meistens machst.', '→': 'Für Pfeile in deinen Notizen. Tippen kannst du -> oder →.',
+    'ß': 'Wenn du es auslässt, wird „ss“ geschrieben.' };
+
+  // Hilfslinien im Schreibfeld (Anteil der Feldhöhe): Oberlänge, Mittellinie, Grundlinie, Unterlänge
+  const G = { top: 0.18, xh: 0.40, base: 0.66, desc: 0.86 };
+  const U = G.base - G.top; // Höhe eines Großbuchstabens = 1 Einheit
+  const INK_U = 0.075;      // Strichdicke im Verhältnis zur Buchstabenhöhe
+
+  // =====================================================================
+  // Speicher
+  // =====================================================================
+  let FONT = null;
+  const cache = new Map();
+  function loadFont() {
+    if (FONT) return FONT;
+    try { FONT = JSON.parse(localStorage.getItem(HKEY) || 'null'); } catch (e) { FONT = null; }
+    if (!FONT || FONT.v !== 1 || typeof FONT.g !== 'object') FONT = { v: 1, g: {} };
+    return FONT;
+  }
+  function saveFont() {
+    try { localStorage.setItem(HKEY, JSON.stringify(FONT)); return true; } catch (e) { toast('Gerätespeicher voll – Schrift nicht gespeichert'); return false; }
+  }
+  const rawSamples = (ch) => (loadFont().g[ch] || []);
+  const doneCount = () => CHARS.filter((c) => rawSamples(c).length).length;
+  // gespeichert: { w, s: [[x, y, x, y, …], …] } in Hundertstel der Buchstabenhöhe, y relativ zur Grundlinie (negativ = oben)
+  function decode(smp) { return { w: smp.w / 100, s: smp.s.map((a) => { const p = []; for (let i = 0; i + 1 < a.length; i += 2) p.push([a[i] / 100, a[i + 1] / 100]); return p; }) }; }
+  function samplesOf(ch) {
+    if (!cache.has(ch)) cache.set(ch, rawSamples(ch).map(decode));
+    return cache.get(ch);
+  }
+
+  const OPT_DEF = { paper: 'kariert', size: 'mittel', pen: 'schwarz', accent: 'blau', marker: 'gelb', mess: 'normal', width: 'normal', gap: 'normal', seed: 7 };
+  function loadOpts() { let o = null; try { o = JSON.parse(localStorage.getItem(OKEY) || 'null'); } catch (e) { o = null; } return Object.assign({}, OPT_DEF, o || {}); }
+  function saveOpts(o) { try { localStorage.setItem(OKEY, JSON.stringify(o)); } catch (e) { /* egal */ } }
+  const loadText = () => { try { return localStorage.getItem(TKEY) || ''; } catch (e) { return ''; } };
+  const saveText = (t) => { try { localStorage.setItem(TKEY, t); } catch (e) { /* egal */ } };
+
+  // =====================================================================
+  // Linien glätten und vereinfachen
+  // =====================================================================
+  function simplify(pts, eps) {
+    if (pts.length < 3) return pts.slice();
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const [ax, ay] = pts[a], [bx, by] = pts[b];
+      const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+      let best = -1, bi = -1;
+      // Abstand zur Strecke (nicht zur Geraden): sonst fällt ein geschlossener Bogen (o, a, 0) zu einem Punkt zusammen
+      for (let i = a + 1; i < b; i++) {
+        const px = pts[i][0] - ax, py = pts[i][1] - ay;
+        const t = len2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / len2)) : 0;
+        const d = Math.hypot(px - t * dx, py - t * dy);
+        if (d > best) { best = d; bi = i; }
+      }
+      if (best > eps) { keep[bi] = 1; stack.push([a, bi], [bi, b]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+  }
+  const q100 = (v) => Math.round(v * 100);
+  function toSample(strokes) {
+    const S = strokes.map((st) => simplify(st.map(([fx, fy]) => [fx / U, (fy - G.base) / U]), 0.008));
+    let minX = Infinity, maxX = -Infinity;
+    for (const st of S) for (const [x] of st) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); }
+    return { w: q100(Math.max(0.06, maxX - minX)), s: S.map((st) => st.flatMap(([x, y]) => [q100(x - minX), q100(y)])) };
+  }
+  function sampleToBox(smp) {
+    const off = (1 - smp.w * U) / 2;
+    return smp.s.map((st) => st.map(([x, y]) => [off + x * U, G.base + y * U]));
+  }
+
+  // =====================================================================
+  // Schreibfeld (ein Kästchen mit Hilfslinien)
+  // =====================================================================
+  let penUntil = 0; // nach Stift-Benutzung kurz keine Finger (Handballen) annehmen
+  function drawPath(g, pts, sx, sy) {
+    g.beginPath();
+    g.moveTo(pts[0][0] * sx, pts[0][1] * sy);
+    if (pts.length === 1) g.lineTo(pts[0][0] * sx + 0.01, pts[0][1] * sy);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i], n = pts[i + 1];
+      g.quadraticCurveTo(p[0] * sx, p[1] * sy, (p[0] + n[0]) / 2 * sx, (p[1] + n[1]) / 2 * sy);
+    }
+    if (pts.length > 1) { const e = pts[pts.length - 1]; g.lineTo(e[0] * sx, e[1] * sy); }
+    g.stroke();
+  }
+  function makeBox(initial, onChange) {
+    const box = { strokes: initial.map((s) => s.slice()), cur: null };
+    const cv = el('canvas', { class: 'hw-cv', 'aria-label': 'Schreibfeld' });
+    let raf = 0;
+    const draw = () => {
+      raf = 0;
+      const r = cv.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const W = Math.max(1, Math.round(r.width * dpr)), H = Math.max(1, Math.round(r.height * dpr));
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      const g = cv.getContext('2d');
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      const line = (y, color, dash, lw) => { g.setLineDash(dash ? [6 * dpr, 6 * dpr] : []); g.strokeStyle = color; g.lineWidth = lw * dpr; g.beginPath(); g.moveTo(0, y * H); g.lineTo(W, y * H); g.stroke(); };
+      line(G.top, '#D5DBE5', false, 1);
+      line(G.xh, '#B8CDEB', true, 1);
+      line(G.base, '#7F9BC4', false, 1.6);
+      line(G.desc, '#D5DBE5', false, 1);
+      g.setLineDash([]);
+      g.lineCap = 'round'; g.lineJoin = 'round';
+      g.strokeStyle = '#1E1B1B';
+      g.lineWidth = INK_U * U * H;
+      for (const s of box.strokes) drawPath(g, s, W, H);
+      if (box.cur && box.cur.length) drawPath(g, box.cur, W, H);
+    };
+    box.redraw = () => { if (!raf) raf = requestAnimationFrame(draw); };
+    box.drawNow = draw;
+    let active = null;
+    const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+    cv.addEventListener('pointerdown', (e) => {
+      if (active !== null) return;
+      if (e.pointerType === 'pen') penUntil = Date.now() + 4000;
+      else if (e.pointerType === 'touch' && Date.now() < penUntil) return;
+      if (e.button > 0) return;
+      e.preventDefault();
+      active = e.pointerId;
+      try { cv.setPointerCapture(e.pointerId); } catch (err) { /* egal */ }
+      box.cur = [at(e)];
+      box.redraw();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== active || !box.cur) return;
+      e.preventDefault();
+      if (e.pointerType === 'pen') penUntil = Date.now() + 4000;
+      const list = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+      for (const ev of (list.length ? list : [e])) {
+        const p = at(ev), l = box.cur[box.cur.length - 1];
+        if (Math.hypot(p[0] - l[0], p[1] - l[1]) >= 0.004) box.cur.push(p);
+      }
+      box.redraw();
+    });
+    const end = (e) => {
+      if (e.pointerId !== active) return;
+      active = null;
+      if (!box.cur) return;
+      const s = box.cur;
+      box.cur = null;
+      if (s.length === 1) s.push([s[0][0] + 0.004, s[0][1]]);
+      box.strokes.push(s);
+      box.redraw();
+      onChange(box, 'add');
+    };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', end);
+    // iPad: kein Scrollen, kein Lupen-Menü beim Schreiben
+    cv.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    const clear = el('button', { class: 'hw-clear', type: 'button', 'aria-label': 'Feld leeren', onclick: () => { box.strokes = []; box.redraw(); onChange(box, 'clear'); } }, icon('close'));
+    box.node = el('div', { class: 'hw-box' }, cv, clear);
+    // neu zeichnen, sobald das Feld seine Größe ändert (erstes Anzeigen, iPad drehen, Größe in den Einstellungen)
+    if (window.ResizeObserver) new ResizeObserver(() => box.redraw()).observe(cv);
+    return box;
+  }
+
+  // =====================================================================
+  // Schrift anlernen: Zeichen für Zeichen, je 3 Felder
+  // =====================================================================
+  const charLabel = (ch) => NAMES[ch] ? NAMES[ch] + ' ' + ch : (ch === ch.toUpperCase() && ch !== ch.toLowerCase() ? 'groß ' : ch !== ch.toUpperCase() ? 'klein ' : '') + ch;
+  function viewLearn(i) {
+    loadFont();
+    i = Math.max(0, Math.min(CHARS.length - 1, i | 0));
+    const ch = CHARS[i];
+    const existing = samplesOf(ch).map(sampleToBox);
+    const undoStack = [];
+    const store = () => {
+      const samples = boxes.filter((b) => b.strokes.length).map((b) => toSample(b.strokes));
+      if (samples.length) FONT.g[ch] = samples; else delete FONT.g[ch];
+      cache.delete(ch);
+      saveFont();
+      updateUi();
+    };
+    const boxes = [0, 1, 2].map((k) => makeBox(existing[k] || [], (b, what) => { if (what === 'add') undoStack.push(b); store(); }));
+    const filled = () => boxes.filter((b) => b.strokes.length).length;
+    const nextBtn = el('button', { class: 'btn primary hw-next', type: 'button', onclick: () => go(i + 1) });
+    const undoBtn = el('button', { class: 'btn ghost', type: 'button', onclick: () => {
+      const b = undoStack.pop() || [...boxes].reverse().find((x) => x.strokes.length);
+      if (!b) return;
+      b.strokes.pop(); b.redraw(); store();
+    } }, 'Rückgängig');
+    const note = el('p', { class: 'small muted hw-note' });
+    function updateUi() {
+      const n = filled();
+      const sub = document.querySelector('.hw-page-learn .top-sub');
+      if (sub) sub.textContent = 'Zeichen ' + (i + 1) + ' von ' + CHARS.length + ' · ' + doneCount() + ' fertig';
+      const bar = document.querySelector('.hw-page-learn .hw-bar i');
+      if (bar) bar.style.width = Math.round(100 * doneCount() / CHARS.length) + '%';
+      nextBtn.textContent = i === CHARS.length - 1 ? (n ? 'Fertig' : 'Überspringen und fertig') : n ? 'Weiter' : 'Überspringen';
+      undoBtn.disabled = !boxes.some((b) => b.strokes.length);
+      note.textContent = n >= SAMPLES ? 'Super – 3 Varianten machen die Schrift natürlich.' : n ? 'Noch ' + (SAMPLES - n) + '× – dann sieht es weniger gleich aus.' : (HINTS[ch] || 'Schreib das Zeichen in jedes Feld – so, wie du es immer schreibst.');
+    }
+    function go(j) {
+      if (j >= CHARS.length) { toast('Alle Zeichen durch'); return ctx.go('#/schrift/zeichen'); }
+      location.replace('#/schrift/lernen/' + Math.max(0, j));
+    }
+    const done = doneCount();
+    const main = ctx.screen({ title: 'Schrift anlernen', sub: 'Zeichen ' + (i + 1) + ' von ' + CHARS.length + ' · ' + done + ' fertig', back: '#/schrift', color: '#2F6FDE', cls: 'hw-page-learn' },
+      el('div', { class: 'hw-bar' }, el('i', { style: { width: Math.round(100 * done / CHARS.length) + '%' } })),
+      el('section', { class: 'card hw-learn' },
+        el('div', { class: 'hw-prompt' },
+          el('span', { class: 'hw-ref', text: ch }),
+          el('span', { class: 'hw-prompt-t' }, el('b', { text: 'Schreib: ' + charLabel(ch) }), el('span', { class: 'small muted', text: 'Auf der dicken Linie stehen, Kleinbuchstaben bis zur gestrichelten Linie.' }))),
+        el('div', { class: 'hw-boxes' }, boxes.map((b) => b.node)),
+        note,
+        el('div', { class: 'row-btns hw-btns' }, el('button', { class: 'btn ghost', type: 'button', disabled: i === 0, onclick: () => go(i - 1) }, 'Zurück'), undoBtn, nextBtn)),
+      el('div', { class: 'hw-links' },
+        el('a', { class: 'link-sm', href: '#/schrift/zeichen' }, 'Alle Zeichen ansehen'),
+        el('a', { class: 'link-sm', href: '#/schrift' }, 'Später weitermachen')));
+    updateUi();
+    requestAnimationFrame(() => boxes.forEach((b) => b.drawNow()));
+    const onResize = () => boxes.forEach((b) => b.redraw());
+    window.addEventListener('resize', onResize);
+    const off = () => { window.removeEventListener('resize', onResize); window.removeEventListener('hashchange', off); };
+    window.addEventListener('hashchange', off);
+    return main;
+  }
+
+  // Übersicht aller Zeichen
+  function glyphSvg(smp, cls) {
+    const pad = 0.15;
+    const minY = -1.15, maxY = 0.5;
+    const w = Math.max(smp.w, 0.6);
+    const off = (w - smp.w) / 2;
+    const d = smp.s.map((st) => 'M' + st.map(([x, y]) => (x + off + pad).toFixed(3) + ' ' + y.toFixed(3)).join('L')).join('');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', [0, minY, w + 2 * pad, maxY - minY].join(' '));
+    svg.setAttribute('class', cls || 'hw-glyph');
+    svg.innerHTML = '<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="' + INK_U + '" stroke-linecap="round" stroke-linejoin="round"/>';
+    return svg;
+  }
+  function viewChars() {
+    loadFont();
+    const done = doneCount();
+    const groups = GROUPS.map(([name, chars]) => el('section', { class: 'card hw-grid-card' },
+      el('b', { text: name }),
+      el('div', { class: 'hw-grid' }, [...chars].map((ch) => {
+        const ss = samplesOf(ch), idx = CHARS.indexOf(ch);
+        return el('a', { class: 'hw-tile' + (ss.length ? ' ok' : ''), href: '#/schrift/lernen/' + idx, 'aria-label': charLabel(ch) + (ss.length ? ', ' + ss.length + '× geschrieben' : ', fehlt') },
+          ss.length ? glyphSvg(ss[0]) : el('span', { class: 'hw-tile-ch', text: ch }),
+          el('span', { class: 'hw-tile-n', text: ss.length ? ss.length + '×' : '–' }));
+      }))));
+    const firstMissing = CHARS.findIndex((c) => !rawSamples(c).length);
+    ctx.screen({ title: 'Deine Schrift', sub: done + ' von ' + CHARS.length + ' Zeichen', back: '#/schrift', color: '#2F6FDE' },
+      el('p', { class: 'small muted', text: 'Tippe ein Zeichen an, um es neu zu schreiben.' }),
+      firstMissing >= 0 ? el('a', { class: 'btn primary block', href: '#/schrift/lernen/' + firstMissing }, 'Weiterschreiben: ' + charLabel(CHARS[firstMissing])) : null,
+      groups,
+      el('section', { class: 'card' }, el('b', { text: 'Schrift sichern' }),
+        el('p', { class: 'small muted', text: 'Deine Schrift ist nur auf diesem Gerät gespeichert. Als Datei kannst du sie sichern oder auf dein iPad holen.' }),
+        el('div', { class: 'row-btns' },
+          el('button', { class: 'btn ghost', type: 'button', disabled: !done, onclick: exportFont }, 'Als Datei sichern'),
+          el('button', { class: 'btn ghost', type: 'button', onclick: importFont }, 'Datei laden'))),
+      done ? el('button', { class: 'btn ghost block hw-danger', type: 'button', onclick: () => {
+        if (!confirm('Deine ganze Schrift löschen? Das geht nicht rückgängig.')) return;
+        FONT = { v: 1, g: {} }; cache.clear(); saveFont(); toast('Schrift gelöscht'); ctx.go('#/schrift');
+      } }, 'Schrift löschen') : null);
+  }
+  function exportFont() {
+    const data = JSON.stringify({ app: 'lernapp-schrift', v: 1, saved: new Date().toISOString().slice(0, 10), g: loadFont().g });
+    deliver(new TextEncoder().encode(data), 'meine-schrift.json', 'application/json');
+  }
+  function importFont() {
+    pickFile('.json,application/json', async (file) => {
+      try {
+        const o = JSON.parse(await file.text());
+        if (!o || o.app !== 'lernapp-schrift' || typeof o.g !== 'object') throw new Error('kein Schrift-Datei');
+        const g = {};
+        for (const ch of Object.keys(o.g)) {
+          const list = (o.g[ch] || []).filter((s) => s && typeof s.w === 'number' && Array.isArray(s.s) && s.s.every((a) => Array.isArray(a) && a.every(Number.isFinite)));
+          if (list.length) g[ch] = list.slice(0, SAMPLES);
+        }
+        if (!Object.keys(g).length) throw new Error('leer');
+        if (doneCount() && !confirm('Die geladene Schrift ersetzt deine jetzige. Weiter?')) return;
+        FONT = { v: 1, g }; cache.clear(); saveFont();
+        toast('Schrift geladen: ' + Object.keys(g).length + ' Zeichen');
+        ctx.go('#/schrift');
+      } catch (e) { toast('Das ist keine Schrift-Datei aus der Lernapp'); }
+    });
+  }
+  function pickFile(accept, fn) {
+    const inp = el('input', { type: 'file', accept, style: { display: 'none' } });
+    inp.addEventListener('change', () => { const f = inp.files && inp.files[0]; inp.remove(); if (f) fn(f); });
+    document.body.appendChild(inp);
+    inp.click();
+  }
+
+  // =====================================================================
+  // Text -> Handschrift (Seitenaufbau)
+  // =====================================================================
+  const MM = X.MM;
+  const RGB = {
+    schwarz: [0.118, 0.106, 0.106], blau: [0.09, 0.27, 0.72], rot: [0.84, 0.14, 0.14], gruen: [0.08, 0.52, 0.24], lila: [0.48, 0.24, 0.74],
+  };
+  const MARK = { gelb: [1, 1, 0.212], gruen: [0.52, 1, 0.42], pink: [1, 0.5, 0.82], blau: [0.45, 0.8, 1], orange: [1, 0.68, 0.28] };
+  const SIZE_F = { klein: 0.4, mittel: 0.48, gross: 0.56 };
+  const WIDTH_F = { fein: 0.055, normal: 0.075, dick: 0.1 };
+  const MESS_F = { ordentlich: 0.45, normal: 1, locker: 1.7 };
+  const GAP_F = { eng: [0.03, 0.85], normal: [0.1, 1], weit: [0.18, 1.2] };
+
+  function paperSpec(kind) {
+    const [W, H] = X.A4;
+    if (kind === 'kariert') { const grid = 5 * MM; return { kind, grid, pitch: 2 * grid, first: 6 * grid, left: 4 * grid, right: W - 3 * grid, bottom: H - 3 * grid }; }
+    const pitch = 9 * MM, first = 30 * MM, bottom = H - 15 * MM;
+    const lines = [];
+    for (let y = first; y <= bottom + 0.01; y += pitch) lines.push(y);
+    return { kind: kind === 'liniert' ? 'liniert' : 'blanko', pitch, first, left: 20 * MM, right: W - 15 * MM, bottom, lines };
+  }
+  function mulberry32(a) {
+    return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+
+  // Zeichen ohne eigene Vorlage: Ersatz (z. B. „ -> ", ä -> a mit zwei Punkten)
+  const SAME = { '„': '"', '“': '"', '”': '"', '«': '"', '»': '"', '‚': "'", '‘': "'", '’': "'", '`': "'", '´': "'", '–': '-', '—': '-', '−': '-', '‐': '-', '×': 'x', '·': '.' };
+  const UML = { 'ä': 'a', 'ö': 'o', 'ü': 'u', 'Ä': 'A', 'Ö': 'O', 'Ü': 'U' };
+  function withDots(smp) {
+    let minY = 0;
+    for (const st of smp.s) for (const [, y] of st) minY = Math.min(minY, y);
+    const y = minY - 0.2, c = smp.w / 2;
+    const dot = (x) => [[x, y], [x + 0.025, y + 0.01]];
+    return { w: smp.w, s: smp.s.concat([dot(c - 0.13), dot(c + 0.13)]) };
+  }
+  function variantsFor(ch) {
+    let v = samplesOf(ch);
+    if (v.length) return v;
+    if (SAME[ch]) { v = samplesOf(SAME[ch]); if (v.length) return v; }
+    if (UML[ch]) { v = samplesOf(UML[ch]); if (v.length) return v.map(withDots); }
+    return null;
+  }
+  function prepText(t) {
+    t = t.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/ /g, ' ').replace(/…/g, '...');
+    if (!rawSamples('ß').length) t = t.replace(/ß/g, 'ss');
+    if (rawSamples('→').length) t = t.replace(/->/g, '→'); else t = t.replace(/→/g, '->');
+    return t;
+  }
+  // eine Zeile Markup in Zeichen mit Stil zerlegen: ==markiert==, __unterstrichen__, **farbig**
+  function parseInline(s) {
+    const out = [];
+    const st = { hl: false, ul: false, col: false };
+    const marks = { '==': 'hl', '__': 'ul', '**': 'col' };
+    // Zeichen, die keinen Partner haben, bleiben normaler Text
+    const count = {};
+    for (const m of Object.keys(marks)) count[m] = (s.split(m).length - 1);
+    const used = { '==': 0, '__': 0, '**': 0 };
+    for (let i = 0; i < s.length; i++) {
+      const two = s.substr(i, 2);
+      if (marks[two] && (used[two] < count[two] - (count[two] % 2))) {
+        used[two]++;
+        st[marks[two]] = !st[marks[two]];
+        i++;
+        continue;
+      }
+      out.push({ ch: s[i], hl: st.hl, ul: st.ul, col: st.col });
+    }
+    return out;
+  }
+
+  // Ein „Stift“: zufällige Varianten, leichtes Wackeln, Textmarker, Unterstreichen und Linien.
+  // u = Grundgröße (Höhe eines Großbuchstabens); jede Zeile kann eine eigene Größe s haben.
+  function makePen(opts, u) {
+    const rnd = mulberry32(opts.seed * 7919 + 13);
+    const gauss = () => { let a = 0; for (let k = 0; k < 4; k++) a += rnd(); return (a - 2) * 1.732; };
+    const mess = MESS_F[opts.mess] || 1;
+    const penW = u * (WIDTH_F[opts.width] || 0.075);
+    const [lgap, wgap] = GAP_F[opts.gap] || GAP_F.normal;
+    const ink = RGB[opts.pen] || RGB.schwarz, acc = RGB[opts.accent] || RGB.blau, mk = MARK[opts.marker] || MARK.gelb;
+    const docSlant = gauss() * 0.02 * mess;
+    const missing = new Set();
+    const last = {};
+
+    // eine Glyphe (zufällige Variante, leicht verwackelt) -> Striche relativ zu (0, Grundlinie)
+    function glyph(ch, s) {
+      const vs = variantsFor(ch);
+      if (!vs) return null;
+      let k = Math.floor(rnd() * vs.length);
+      if (vs.length > 1 && k === last[ch]) k = (k + 1 + Math.floor(rnd() * (vs.length - 1))) % vs.length;
+      last[ch] = k;
+      const smp = vs[k];
+      const sc = s * (1 + gauss() * 0.03 * mess);
+      const rot = gauss() * 0.018 * mess, sh = docSlant + gauss() * 0.022 * mess;
+      const dy = gauss() * 0.028 * mess * s;
+      const cx = smp.w / 2, cos = Math.cos(rot), sin = Math.sin(rot);
+      const strokes = smp.s.map((st) => st.map(([x0, y0]) => {
+        const x1 = x0 - cx - y0 * sh;
+        return [(x1 * cos - y0 * sin + cx) * sc, (x1 * sin + y0 * cos) * sc + dy];
+      }));
+      return { strokes, w: smp.w * sc };
+    }
+    // ungefähre Breite (Zeilenumbruch, Tabellenspalten)
+    const avg = new Map();
+    function charW(ch, s) {
+      if (ch === ' ') return s * 0.5 * wgap;
+      if (!avg.has(ch)) { const vs = variantsFor(ch); avg.set(ch, vs ? vs.reduce((a, v) => a + v.w, 0) / vs.length : -1); }
+      const w = avg.get(ch);
+      return w < 0 ? s * 0.62 : (w + lgap) * s;
+    }
+    const measure = (chars, s) => chars.reduce((a, c) => a + charW(c.ch, s), 0);
+    // Zeichen in Zeilen teilen, die höchstens maxW breit sind (zu lange Wörter werden geteilt)
+    function wrap(chars, maxW, s) {
+      const words = [];
+      let cur = null;
+      for (const c of chars) {
+        if (c.ch === ' ') { if (cur) cur.sp.push(c); continue; }
+        if (!cur || cur.sp.length) { cur = { ch: [], sp: [] }; words.push(cur); }
+        cur.ch.push(c);
+      }
+      const lines = [[]];
+      let lw = 0;
+      const nl = () => { lines.push([]); lw = 0; };
+      for (const w of words) {
+        const ww = measure(w.ch, s);
+        if (lines[lines.length - 1].length && lw + ww > maxW) nl();
+        if (ww > maxW) {
+          for (const c of w.ch) { const cw = charW(c.ch, s); if (lines[lines.length - 1].length && lw + cw > maxW) nl(); lines[lines.length - 1].push(c); lw += cw; }
+        } else { lines[lines.length - 1].push(...w.ch); lw += ww; }
+        lines[lines.length - 1].push(...w.sp);
+        lw += measure(w.sp, s);
+      }
+      return lines.map((l) => { while (l.length && l[l.length - 1].ch === ' ') l.pop(); return l; });
+    }
+    // eine Zeile schreiben, Grundlinie by; Striche kommen in target.hl / target.ink / target.ph
+    function write(chars, x0, by, s, target, slope) {
+      const placed = [];
+      let x = x0;
+      const sz = s / u;
+      const yAt = (xx) => by + (xx - x0) * (slope || 0);
+      for (const c of chars) {
+        const yy = yAt(x);
+        if (c.ch === ' ') {
+          const w = s * (0.5 + gauss() * 0.06 * mess) * wgap;
+          placed.push({ x0: x, x1: x + w, c, sz, by: yy, space: true });
+          x += w;
+          continue;
+        }
+        const g = glyph(c.ch, s);
+        if (g) {
+          const col = c.col ? acc : ink;
+          for (const st of g.strokes) target.ink.push({ pts: st.map(([px, py]) => [px + x, py + yy]), width: penW * (c.bold ? 1.1 : 1), rgba: [...col, 1] });
+          placed.push({ x0: x, x1: x + g.w, c, sz, by: yy });
+          x += g.w + s * (lgap + gauss() * 0.025 * mess);
+        } else {
+          missing.add(c.ch);
+          target.ph.push([x, yy - s, s * 0.5, s]);
+          placed.push({ x0: x, x1: x + s * 0.5, c, sz, by: yy });
+          x += s * 0.62;
+        }
+      }
+      decorate(placed, target);
+      return x;
+    }
+    // Markierungen und Unterstreichungen einer Zeile
+    function decorate(placed, target) {
+      // zusammenhängende Stücke mit diesem Stil, ohne Leerzeichen am Anfang und Ende
+      const runs = (key) => {
+        const out = [];
+        let run = null;
+        for (const p of placed) {
+          if (p.c[key]) { if (!run) { run = []; out.push(run); } run.push(p); } else run = null;
+        }
+        return out.map((r) => { while (r.length && r[0].space) r.shift(); while (r.length && r[r.length - 1].space) r.pop(); return r; })
+          .filter((r) => r.length).map((r) => ({ a: r[0], b: r[r.length - 1] }));
+      };
+      for (const r of runs('hl')) {
+        const s = u * r.a.sz;
+        const x0 = r.a.x0 - s * 0.12, x1 = r.b.x1 + s * 0.12;
+        const n = Math.max(2, Math.round((x1 - x0) / (s * 2.5)));
+        const pts = [];
+        for (let k = 0; k <= n; k++) pts.push([x0 + (x1 - x0) * k / n, r.a.by - s * 0.3 + gauss() * 0.035 * s * mess + (r.b.by - r.a.by) * k / n]);
+        target.hl.push({ pts, width: s * 0.9, rgba: [...mk, 0.5], hl: true });
+      }
+      for (const r of runs('ul')) {
+        const s = u * r.a.sz;
+        const x0 = r.a.x0 - s * 0.05, x1 = r.b.x1 + s * 0.08;
+        const yy = (k) => r.a.by + (r.b.by - r.a.by) * k + s * 0.2 + gauss() * 0.02 * s * mess;
+        const pts = [[x0, yy(0)], [(x0 + x1) / 2, yy(0.5) + s * 0.03 * mess], [x1, yy(1) - s * 0.02]];
+        target.ink.push({ pts, width: penW * 0.95, rgba: [...(r.a.c.col ? acc : ink), 1] });
+      }
+    }
+    // gerade Linie von Hand (Tabellen): leicht gebogen und wackelig
+    function rule(target, x0, y0, x1, y1) {
+      const len = Math.hypot(x1 - x0, y1 - y0) || 1, n = Math.max(2, Math.round(len / (u * 3)));
+      const nx = -(y1 - y0) / len, ny = (x1 - x0) / len, bow = gauss() * 0.05 * u * mess;
+      const pts = [];
+      for (let k = 0; k <= n; k++) {
+        const t = k / n, off = bow * Math.sin(t * Math.PI) + gauss() * 0.012 * u * mess;
+        pts.push([x0 + (x1 - x0) * t + nx * off, y0 + (y1 - y0) * t + ny * off]);
+      }
+      target.ink.push({ pts, width: penW * 0.9, rgba: [...ink, 1] });
+    }
+    return { gauss, mess, penW, ink, measure, wrap, write, rule, missing };
+  }
+
+  // Markdown-Tabelle: Zeilen „| a | b |“; Trennzeilen wie |---|---| werden übersprungen
+  function parseTable(block) {
+    const rows = [];
+    for (const l of block) {
+      const cells = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+      if (cells.some((c) => c) && cells.every((c) => !c || /^:?-{2,}:?$/.test(c))) continue;
+      rows.push(cells);
+    }
+    return rows;
+  }
+  const isTableLine = (l) => /^\s*\|/.test(l);
+
+  function layout(text, opts) {
+    loadFont();
+    const size = X.A4, paper = paperSpec(opts.paper);
+    const u = paper.pitch * (SIZE_F[opts.size] || 0.42);
+    const pen = makePen(opts, u);
+    const { gauss, mess } = pen;
+    const pages = [];
+    let page, y, lineHasInk, lastBlank = true;
+
+    const newPage = () => { page = { hl: [], ink: [], ph: [] }; pages.push(page); y = paper.first; lineHasInk = false; };
+    newPage();
+    const nextLine = () => { y += paper.pitch; lineHasInk = false; if (y > paper.bottom + 0.01) newPage(); };
+
+    // Tabelle mit Linien; jede Zeile ist eine oder mehrere Heftzeilen hoch
+    function table(rows) {
+      const n = Math.max(...rows.map((r) => r.length));
+      const P = paper.pitch, up = 0.66 * P, down = P - up, pad = u * 0.45;
+      const cells = rows.map((r) => Array.from({ length: n }, (_, c) => parseInline(r[c] || '')));
+      const avail = paper.right - paper.left;
+      const nat = Array.from({ length: n }, (_, c) => Math.max(u * 1.4, ...cells.map((r) => pen.measure(r[c], u))) + 2 * pad + u * 0.2);
+      const widths = nat.slice();
+      if (nat.reduce((a, b) => a + b, 0) > avail) {
+        // schmale Spalten behalten ihre Breite, die anderen teilen sich den Rest
+        const fixed = new Array(n).fill(false);
+        for (;;) {
+          const free = widths.map((_, c) => c).filter((c) => !fixed[c]);
+          const share = (avail - widths.reduce((a, w, c) => a + (fixed[c] ? w : 0), 0)) / free.length;
+          const fit = free.filter((c) => nat[c] <= share);
+          if (!fit.length) { free.forEach((c) => { widths[c] = share; }); break; }
+          fit.forEach((c) => { fixed[c] = true; });
+        }
+      }
+      const xs = [paper.left];
+      for (const w of widths) xs.push(xs[xs.length - 1] + w);
+      const wrapped = cells.map((r) => r.map((ch, c) => pen.wrap(ch, widths[c] - 2 * pad, u)));
+      let top = null;
+      wrapped.forEach((r, ri) => {
+        const k = Math.max(1, ...r.map((ls) => ls.length));
+        // passt die Zeile nicht mehr: senkrechte Linien abschließen, weiter auf der nächsten Seite
+        if (y + (k - 1) * P > paper.bottom + 0.01 && y > paper.first + 0.01) {
+          if (top !== null) xs.forEach((x) => pen.rule(page, x, top, x, y - up));
+          newPage();
+          top = null;
+        }
+        if (top === null) { top = y - up; pen.rule(page, xs[0], top, xs[n], top); }
+        r.forEach((ls, c) => ls.forEach((ln, j) => {
+          if (ln.length) pen.write(ln, xs[c] + pad + Math.abs(gauss()) * 0.06 * u * mess, y + j * P + gauss() * 0.015 * u * mess, u, page, gauss() * 0.003 * mess);
+        }));
+        const bottom = y + (k - 1) * P + down;
+        pen.rule(page, xs[0], bottom, xs[n], bottom);
+        if (ri === wrapped.length - 1) { xs.forEach((x) => pen.rule(page, x, top, x, bottom)); y += (k - 1) * P; } else y += k * P;
+      });
+      lineHasInk = true;
+    }
+
+    const lines = prepText(text).split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      let line = lines[li];
+      if (isTableLine(line)) {
+        const block = [];
+        while (li < lines.length && isTableLine(lines[li])) block.push(lines[li++]);
+        li--;
+        const rows = parseTable(block);
+        if (!rows.length) continue;
+        if (lineHasInk) nextLine();
+        table(rows);
+        lastBlank = false;
+        continue;
+      }
+      let head = 0, bullet = false;
+      const hm = /^(#{1,2})\s+/.exec(line);
+      if (hm) { head = hm[1].length; line = line.slice(hm[0].length); }
+      const lm = !head && /^\s*([-*•])\s+/.exec(line);
+      if (lm) { bullet = true; line = line.slice(lm[0].length); }
+      if (!line.trim()) {
+        if (lineHasInk) nextLine();
+        nextLine();
+        lastBlank = true;
+        continue;
+      }
+      if (lineHasInk) nextLine();
+      // vor einer Überschrift eine Zeile frei (außer oben auf der Seite)
+      if (head && !lastBlank && y > paper.first + 0.01) nextLine();
+      lastBlank = false;
+      const s = u * (head === 1 ? 1.3 : head === 2 ? 1.12 : 1);
+      const chars = parseInline(line.replace(/\s+$/, ''));
+      if (head) chars.forEach((c) => { c.col = true; c.bold = true; if (head === 1) c.ul = true; });
+      const indent = bullet ? u * 0.75 : 0;
+      const rows = pen.wrap(chars, paper.right - paper.left - indent - u * 0.3, s);
+      rows.forEach((row, k) => {
+        if (k > 0) nextLine();
+        if (bullet && k === 0) {
+          const bx = paper.left + u * 0.15, by = y - u * 0.32, r = u * 0.05, dot = [];
+          for (let q = 0; q <= 7; q++) dot.push([bx + Math.cos(q / 7 * Math.PI * 2) * r, by + Math.sin(q / 7 * Math.PI * 2) * r]);
+          page.ink.push({ pts: dot, width: pen.penW * 1.3, rgba: [...pen.ink, 1] });
+        }
+        pen.write(row, paper.left + indent + Math.abs(gauss()) * 0.12 * u * mess, y + gauss() * 0.02 * u * mess, s, page, gauss() * 0.006 * mess);
+      });
+      lineHasInk = true;
+    }
+
+    for (const p of pages) p.strokes = p.hl.concat(p.ink);
+    // leere letzte Seiten weglassen
+    while (pages.length > 1 && !pages[pages.length - 1].strokes.length && !pages[pages.length - 1].ph.length) pages.pop();
+    return { size, paper, pages, missing: pen.missing, u };
+  }
+
+  // Arbeitsblatt: Antworten in Felder schreiben. Felder in PDF-Punkt (oben links = 0, 0):
+  // { p: Seite, x, y, w, h, text, kind: 'line' (steht auf einer Linie) | 'box' (mittig), pitch?: Zeilenabstand der Linien, align?, size? }
+  const FIELD_MM = { klein: 3.1, mittel: 3.8, gross: 4.5 };
+  function layoutSheet(sheet, opts) {
+    loadFont();
+    const S = X.SCALE;
+    const u = (FIELD_MM[opts.size] || 3.8) * MM;
+    const pen = makePen(opts, u);
+    const { gauss, mess } = pen;
+    const pages = sheet.pages.map((p) => ({ hl: [], ink: [], ph: [], size: [p.w * S, p.h * S] }));
+    const over = [];
+    (sheet.fields || []).forEach((f, i) => {
+      const page = pages[f.p | 0];
+      const text = prepText(String(f.text || '')).replace(/\s+$/, '');
+      if (!page || !text.trim()) return;
+      const bx = f.x * S, by = f.y * S, bw = Math.max(4, f.w * S), bh = Math.max(4, f.h * S);
+      const pitch = f.pitch > 0 ? f.pitch * S : f.kind === 'line' ? bh : 0;
+      const paras = text.split('\n');
+      const minS = Math.max(u * 0.5, 1.4 * MM);
+      let s = Math.max(minS, Math.min(u, f.size > 0 ? f.size * S : u, pitch ? pitch * 0.68 : bh * 0.62));
+      let lines = [], padX = 0, ok = false;
+      for (let t = 0; t < 14; t++) {
+        padX = Math.min(bw * 0.06, s * 0.3);
+        lines = paras.flatMap((par) => pen.wrap(parseInline(par), bw - 2 * padX, s));
+        const need = pitch ? lines.length * pitch : s * 1.35 + (lines.length - 1) * s * 1.9;
+        const room = pitch ? Math.max(1, Math.round(bh / pitch)) * pitch : bh;
+        if (need <= room + 0.5) { ok = true; break; }
+        if (s <= minS + 0.01) break;
+        s = Math.max(minS, s * 0.9);
+      }
+      if (!ok) over.push(i);
+      const lp = pitch || s * 1.9;
+      const blockH = s * 1.35 + (lines.length - 1) * lp;
+      let base0;
+      if (pitch) base0 = by + pitch - Math.min(pitch * 0.14, s * 0.25);
+      else if (lines.length === 1 || bh < lp * 4) base0 = by + Math.max(s * 1.05, (bh - blockH) / 2 + s);
+      else base0 = by + s * 1.4;
+      lines.forEach((ln, j) => {
+        if (!ln.length) return;
+        const lw = pen.measure(ln, s);
+        const x0 = bx + (f.align === 'center' ? Math.max(padX, (bw - lw) / 2) : padX) + Math.abs(gauss()) * 0.05 * s * mess;
+        pen.write(ln, x0, base0 + j * lp + gauss() * 0.02 * s * mess, s, page, gauss() * 0.004 * mess);
+      });
+    });
+    for (const p of pages) p.strokes = p.hl.concat(p.ink);
+    return { size: pages.length ? pages[0].size : X.A4, paper: { kind: 'blanko' }, pages, missing: pen.missing, over, u };
+  }
+
+  // =====================================================================
+  // Vorschau (SVG) und Dateien
+  // =====================================================================
+  const f1 = (v) => (Math.round(v * 10) / 10).toString();
+  function cmdsPath(cmds) {
+    let d = '';
+    for (const c of cmds) d += c[0] === 'M' ? 'M' + f1(c[1]) + ' ' + f1(c[2]) : 'Q' + f1(c[1]) + ' ' + f1(c[2]) + ' ' + f1(c[3]) + ' ' + f1(c[4]);
+    return d;
+  }
+  const rgbCss = (c) => 'rgb(' + c.slice(0, 3).map((v) => Math.round(v * 255)).join(',') + ')';
+  function paperSvg(paper, W, H) {
+    if (paper.kind === 'kariert') {
+      let d = '';
+      for (let yy = paper.grid; yy < H; yy += paper.grid) d += 'M0 ' + f1(yy) + 'H' + f1(W);
+      for (let xx = paper.grid; xx < W; xx += paper.grid) d += 'M' + f1(xx) + ' 0V' + f1(H);
+      return '<path d="' + d + '" stroke="#C3CAD3" stroke-width="0.75" fill="none"/>';
+    }
+    if (paper.kind === 'liniert') return '<path d="' + paper.lines.map((yy) => 'M0 ' + f1(yy) + 'H' + f1(W)).join('') + '" stroke="#BFC7D1" stroke-width="1.1" fill="none"/>';
+    return '';
+  }
+  // Striche einer Seite als SVG-Inhalt (Textmarker „multiplizieren“, fehlende Zeichen als rote Kästchen)
+  function strokesBody(page, withPh) {
+    const groups = new Map();
+    for (const s of page.strokes) {
+      const k = (s.hl ? 'h' : 'p') + rgbCss(s.rgba) + '|' + s.width.toFixed(2);
+      if (!groups.has(k)) groups.set(k, { s, d: '' });
+      groups.get(k).d += cmdsPath(X.smoothCmds(s.pts));
+    }
+    let body = '';
+    for (const { s, d } of groups.values()) {
+      body += '<path d="' + d + '" fill="none" stroke="' + rgbCss(s.rgba) + '" stroke-width="' + s.width.toFixed(2) + '" stroke-linecap="round" stroke-linejoin="round"' +
+        (s.hl ? ' stroke-opacity="0.5" style="mix-blend-mode:multiply"' : '') + '/>';
+    }
+    if (withPh) for (const [x, y, w, h] of page.ph) body += '<rect x="' + f1(x) + '" y="' + f1(y) + '" width="' + f1(w) + '" height="' + f1(h) + '" fill="#FDECEC" stroke="#D93A30" stroke-width="1.2" stroke-dasharray="4 3" rx="3"/>';
+    return body;
+  }
+  // forImage: Breite in Pixeln (für das Vorschaubild); ohne Papier, wenn transparent (Arbeitsblatt: Bild liegt darunter)
+  function pageSvg(page, L, forImage, transparent) {
+    const [W, H] = page.size || L.size;
+    const back = transparent ? '' : '<rect width="' + f1(W) + '" height="' + f1(H) + '" fill="#fff"/>' + paperSvg(L.paper, W, H);
+    const size = forImage ? ' width="' + Math.round(forImage) + '" height="' + Math.round(forImage * H / W) + '"' : '';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + f1(W) + ' ' + f1(H) + '"' + size + '>' + back + strokesBody(page, !forImage) + '</svg>';
+  }
+  const loadImg = (src) => new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('Bild')); im.src = src; });
+  // kleines JPEG der ersten Seite (GoodNotes zeigt es in der Übersicht); bgSrc = Bild des Arbeitsblatts
+  async function thumbnail(page, L, bgSrc) {
+    try {
+      const [W, H] = page.size || L.size;
+      const w = 360, h = Math.round(w * H / W);
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+      if (bgSrc) g.drawImage(await loadImg(bgSrc), 0, 0, w, h);
+      const url = URL.createObjectURL(new Blob([pageSvg(page, L, w, !!bgSrc)], { type: 'image/svg+xml' }));
+      try { g.drawImage(await loadImg(url), 0, 0, w, h); } finally { URL.revokeObjectURL(url); }
+      const blob = await new Promise((ok) => cv.toBlob(ok, 'image/jpeg', 0.8));
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    } catch (e) { return null; }
+  }
+  function docOf(L, title) {
+    return { title, size: L.size, paper: L.paper, pages: L.pages.map((p) => ({ strokes: p.strokes.map((s) => ({ cmds: X.smoothCmds(s.pts), width: s.width, rgba: s.rgba, hl: !!s.hl })) })) };
+  }
+  function titleOf(text) {
+    const first = text.split('\n').map((l) => l.replace(/^#{1,2}\s+|^\s*[-*•]\s+/, '').replace(/==|__|\*\*/g, '').trim()).find(Boolean) || 'Handschrift';
+    return first.length > 40 ? first.slice(0, 40).replace(/\s+\S*$/, '') : first;
+  }
+  const fileBase = (t) => (t.replace(/[\\/:*?"<>|#%]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Handschrift');
+
+  // Datei teilen (iPad: „In GoodNotes öffnen“) oder herunterladen
+  function canShareFile(file) { try { return !!(navigator.canShare && navigator.share && navigator.canShare({ files: [file] })); } catch (e) { return false; } }
+  function download(file) {
+    const url = URL.createObjectURL(file);
+    const a = el('a', { href: url, download: file.name, style: { display: 'none' } });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  function deliver(bytes, name, type) {
+    const file = new File([bytes], name, { type });
+    if (canShareFile(file)) {
+      navigator.share({ files: [file], title: name }).catch((e) => { if (e && e.name !== 'AbortError') download(file); });
+    } else download(file);
+    return file;
+  }
+  // Fertige Datei: Knöpfe „Teilen“ und „Speichern“ (Teilen muss direkt auf einen Tipp folgen)
+  function readySheet(file, what) {
+    const close = () => ov.remove();
+    const share = canShareFile(file);
+    const kb = file.size > 1e6 ? (file.size / 1e6).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(file.size / 1000)) + ' KB';
+    const sheet = el('div', { class: 'hw-sheet', role: 'dialog', 'aria-label': 'Datei fertig' },
+      el('div', { class: 'hw-file' }, icon('book'), el('span', {}, el('b', { text: file.name }), el('span', { class: 'small muted', text: kb }))),
+      what === 'gn' ? el('p', { class: 'small', text: share ? 'Tippe auf „Teilen“ und wähle GoodNotes. Die Schrift sind echte Stiftstriche: radieren, verschieben, Farbe ändern geht.'
+        : 'Die Datei wird gespeichert. Öffne sie dann mit GoodNotes (Dateien-App → Datei antippen → Teilen → GoodNotes).' }) : null,
+      share ? el('button', { class: 'btn primary block', type: 'button', onclick: () => { navigator.share({ files: [file], title: file.name }).then(close, (e) => { if (e && e.name !== 'AbortError') download(file); }); } }, 'Teilen') : null,
+      el('button', { class: 'btn ' + (share ? 'ghost' : 'primary') + ' block', type: 'button', onclick: () => { download(file); if (!share) close(); } }, 'Speichern'),
+      el('button', { class: 'btn ghost block', type: 'button', onclick: close }, 'Schließen'));
+    const ov = el('div', { class: 'menu-ov show hw-ov', onclick: (e) => { if (e.target === ov) close(); } }, sheet);
+    document.body.appendChild(ov);
+    return ov;
+  }
+
+  // =====================================================================
+  // Foto -> Text (Texterkennung mit Tesseract, wird erst bei Bedarf geladen)
+  // =====================================================================
+  const TESS = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  function loadScript(src, globalName) {
+    return new Promise((ok, bad) => {
+      if (root[globalName]) return ok();
+      const s = document.createElement('script');
+      s.src = src; s.crossOrigin = 'anonymous';
+      s.onload = () => (root[globalName] ? ok() : bad(new Error('Laden fehlgeschlagen')));
+      s.onerror = () => { s.remove(); bad(new Error('Laden fehlgeschlagen')); };
+      document.head.appendChild(s);
+    });
+  }
+  // Bild (richtig gedreht, höchstens 2200 px) auf eine Leinwand
+  function imageCanvas(file) {
+    return new Promise((ok, bad) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 2200 / Math.max(img.naturalWidth, img.naturalHeight));
+        const cv = document.createElement('canvas');
+        cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+        const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url); ok(cv);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); bad(new Error('Bild')); };
+      img.src = url;
+    });
+  }
+  function cleanOcr(t) {
+    return String(t || '').replace(/\r/g, '').replace(/[ \t]+\n/g, '\n')
+      .replace(/(\w)-\n(?=[a-zäöüß])/g, '$1')
+      .replace(/([^\n])\n(?!\n)/g, '$1 ')
+      .replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // ---------- Tabellen auf Fotos ----------
+  // Sucht lange waagerechte und senkrechte Linien, die sich kreuzen. Liefert die Tabellen (Zeilen- und Spaltengrenzen,
+  // auch leicht schräg) und eine Kopie des Bildes ohne diese Linien – dann liest die Texterkennung keine | und _ mit.
+  function findTables(cv) {
+    const W = cv.width, H = cv.height, N = W * H;
+    const d = cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const gray = new Uint8Array(N);
+    for (let i = 0, j = 0; i < N; i++, j += 4) gray[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) >> 8;
+    // örtliche Schwelle über ein Integralbild: Schatten auf Fotos stören nicht
+    const W1 = W + 1, ii = new Uint32Array(W1 * (H + 1));
+    for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += gray[y * W + x]; ii[(y + 1) * W1 + x + 1] = ii[y * W1 + x + 1] + row; } }
+    const R = Math.max(8, Math.round(Math.min(W, H) / 50));
+    const dark = new Uint8Array(N);
+    for (let y = 0; y < H; y++) {
+      const y0 = Math.max(0, y - R), y1 = Math.min(H, y + R + 1);
+      for (let x = 0; x < W; x++) {
+        const x0 = Math.max(0, x - R), x1 = Math.min(W, x + R + 1);
+        const sum = ii[y1 * W1 + x1] - ii[y0 * W1 + x1] - ii[y1 * W1 + x0] + ii[y0 * W1 + x0];
+        const v = gray[y * W + x];
+        if (v < 200 && v * (x1 - x0) * (y1 - y0) < sum * 0.8) dark[y * W + x] = 1;
+      }
+    }
+    // Läufe dunkler Pixel (Lücken bis 3 px erlaubt): [Zeile bzw. Spalte, Anfang, Ende]
+    function runs(horiz, minLen) {
+      const out = [];
+      const A = horiz ? W : H, B = horiz ? H : W, step = horiz ? 1 : W;
+      for (let b = 0; b < B; b++) {
+        const start = horiz ? b * W : b;
+        let a = 0;
+        while (a < A) {
+          if (!dark[start + a * step]) { a++; continue; }
+          let e = a, k = a + 1, gap = 0;
+          while (k < A && gap <= 3) { if (dark[start + k * step]) { e = k; gap = 0; } else gap++; k++; }
+          if (e - a + 1 >= minLen) out.push([b, a, e]);
+          a = e + 1;
+        }
+      }
+      return out;
+    }
+    // benachbarte, überlappende Läufe -> eine Linie b = m·a + q
+    function lines(segs, minLen) {
+      const open = [], done = [];
+      for (const s of segs) {
+        const [b, a0, a1] = s;
+        let hit = null;
+        for (let k = open.length - 1; k >= 0; k--) {
+          const L = open[k];
+          if (b - L.bLast > 2) { done.push(L); open.splice(k, 1); continue; }
+          if (!hit && a0 <= L.a1 + 12 && a1 >= L.a0 - 12) hit = L;
+        }
+        if (hit) { hit.segs.push(s); hit.bLast = b; hit.a0 = Math.min(hit.a0, a0); hit.a1 = Math.max(hit.a1, a1); } else open.push({ segs: [s], bLast: b, a0, a1 });
+      }
+      done.push(...open);
+      return done.filter((L) => L.a1 - L.a0 >= minLen).map((L) => {
+        // Neigung aus dem linken und dem rechten Drittel
+        const len = L.a1 - L.a0, c1 = L.a0 + len / 3, c2 = L.a1 - len / 3;
+        let wl = 0, bl = 0, wr = 0, br = 0, bmin = Infinity, bmax = -Infinity;
+        for (const [b, a0, a1] of L.segs) {
+          const l = Math.min(a1, c1) - a0; if (l > 0) { wl += l; bl += l * b; }
+          const r = a1 - Math.max(a0, c2); if (r > 0) { wr += r; br += r * b; }
+          bmin = Math.min(bmin, b); bmax = Math.max(bmax, b);
+        }
+        const yl = wl ? bl / wl : (bmin + bmax) / 2, yr = wr ? br / wr : yl;
+        const al = (L.a0 + c1) / 2, ar = (c2 + L.a1) / 2;
+        const m = wl && wr && ar > al ? Math.max(-0.08, Math.min(0.08, (yr - yl) / (ar - al))) : 0;
+        const q = yl - m * al;
+        return { a0: L.a0, a1: L.a1, m, q, segs: L.segs, at: (a) => m * a + q };
+      });
+    }
+    const hs = lines(runs(true, Math.max(25, W * 0.025)), Math.max(60, W * 0.08));
+    const vs = lines(runs(false, Math.max(20, H * 0.015)), Math.max(30, H * 0.02));
+    const tol = 6 + Math.round(Math.min(W, H) * 0.003);
+    // Schnittpunkt einer waagerechten (y = m·x + q) mit einer senkrechten Linie (x = m·y + q)
+    const cross = (h, v) => {
+      const x = (v.m * h.q + v.q) / (1 - v.m * h.m), y = h.m * x + h.q;
+      return x >= h.a0 - tol && x <= h.a1 + tol && y >= v.a0 - tol && y <= v.a1 + tol;
+    };
+    const adj = hs.map((h) => vs.map((v) => cross(h, v)));
+    // Linien ohne Partner weglassen: eine Spaltenlinie reicht von einer Tabellenlinie zur nächsten
+    let hOn = hs.map(() => true), vOn = vs.map(() => true);
+    for (let changed = true; changed;) {
+      changed = false;
+      vs.forEach((_, j) => { if (vOn[j] && hs.filter((_, i) => hOn[i] && adj[i][j]).length < 2) { vOn[j] = false; changed = true; } });
+      hs.forEach((_, i) => { if (hOn[i] && !vs.some((_, j) => vOn[j] && adj[i][j])) { hOn[i] = false; changed = true; } });
+    }
+    // zusammenhängende Gruppen = Tabellen
+    const seenH = new Set(), seenV = new Set(), tables = [];
+    hs.forEach((_, i0) => {
+      if (!hOn[i0] || seenH.has(i0)) return;
+      const H1 = [], V1 = [], todo = [['h', i0]];
+      seenH.add(i0);
+      while (todo.length) {
+        const [t, k] = todo.pop();
+        if (t === 'h') { H1.push(hs[k]); vs.forEach((_, j) => { if (vOn[j] && adj[k][j] && !seenV.has(j)) { seenV.add(j); todo.push(['v', j]); } }); } else { V1.push(vs[k]); hs.forEach((_, i) => { if (hOn[i] && adj[i][k] && !seenH.has(i)) { seenH.add(i); todo.push(['h', i]); } }); }
+      }
+      if (H1.length < 2 || V1.length < 2 || (H1.length < 3 && V1.length < 3)) return;
+      const left = Math.min(...H1.map((h) => h.a0)), right = Math.max(...H1.map((h) => h.a1));
+      const top = Math.min(...V1.map((v) => v.a0)), bottom = Math.max(...V1.map((v) => v.a1));
+      const cx = (left + right) / 2, cy = (top + bottom) / 2;
+      // doppelte Linien zusammenfassen
+      const uniq = (list, pos) => {
+        const out = [];
+        for (const l of list.slice().sort((a, b) => pos(a) - pos(b))) { if (!out.length || pos(l) - pos(out[out.length - 1]) > 2 * tol + 4) out.push(l); }
+        return out;
+      };
+      const rows = uniq(H1, (h) => h.at(cx)).map((h) => h.at);
+      const cols = uniq(V1, (v) => v.at(cy)).map((v) => v.at);
+      // Tabelle ohne Außenrahmen: Rand aus den Enden der Linien
+      if (cols[0](cy) - left > 3 * tol) cols.unshift(() => left);
+      if (right - cols[cols.length - 1](cy) > 3 * tol) cols.push(() => right);
+      if (rows[0](cx) - top > 3 * tol) rows.unshift(() => top);
+      if (bottom - rows[rows.length - 1](cx) > 3 * tol) rows.push(() => bottom);
+      if (rows.length < 2 || cols.length < 2) return;
+      tables.push({ rows, cols, top: rows[0](cx), lines: H1.concat(V1).map((l) => ({ segs: l.segs, h: H1.includes(l) })) });
+    });
+    // Kopie ohne Tabellenlinien
+    const clean = document.createElement('canvas');
+    clean.width = W; clean.height = H;
+    const g = clean.getContext('2d');
+    g.drawImage(cv, 0, 0);
+    g.fillStyle = '#fff';
+    for (const T of tables) for (const l of T.lines) for (const [b, a0, a1] of l.segs) {
+      if (l.h) g.fillRect(a0 - 1, b - 1, a1 - a0 + 3, 3); else g.fillRect(b - 1, a0 - 1, 3, a1 - a0 + 3);
+    }
+    return { tables: tables.map(({ rows, cols, top }) => ({ rows, cols, top })), clean };
+  }
+  // in welcher Zelle liegt ein Punkt? -> [Zeile, Spalte] oder null
+  function cellOf(T, x, y) {
+    const R = T.rows, C = T.cols;
+    if (y < R[0](x) - 2 || y > R[R.length - 1](x) + 2 || x < C[0](y) - 2 || x > C[C.length - 1](y) + 2) return null;
+    let r = 0; while (r < R.length - 2 && y > R[r + 1](x)) r++;
+    let c = 0; while (c < C.length - 2 && x > C[c + 1](y)) c++;
+    return [r, c];
+  }
+  // Ergebnis der Texterkennung + Tabellen -> Text, Tabellen als | a | b |
+  function tableText(data, tables) {
+    const items = [];
+    const grids = tables.map((T) => ({ T, cells: T.rows.slice(1).map(() => T.cols.slice(1).map(() => [])) }));
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) {
+      const out = [];
+      let y0 = Infinity;
+      for (const l of p.lines || []) {
+        const keep = [];
+        for (const w of l.words || []) {
+          const t = String(w.text || '').trim();
+          if (!t || !w.bbox) continue;
+          const bb = w.bbox, cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+          let placed = false;
+          for (const G of grids) { const rc = cellOf(G.T, cx, cy); if (rc) { G.cells[rc[0]][rc[1]].push({ t, x: bb.x0, y: cy, h: bb.y1 - bb.y0 }); placed = true; break; } }
+          if (!placed) { keep.push(t); y0 = Math.min(y0, bb.y0); }
+        }
+        if (keep.length) out.push(keep.join(' '));
+      }
+      if (out.length) items.push({ y: y0, text: cleanOcr(out.join('\n')) });
+    }
+    for (const G of grids) {
+      const rows = G.cells.map((r) => r.map((ws) => {
+        // Wörter einer Zelle: erst nach Zeilen, dann von links nach rechts
+        ws.sort((a, b) => a.y - b.y);
+        const lines = [];
+        for (const w of ws) { const L = lines[lines.length - 1]; if (L && Math.abs(w.y - L.y) < Math.max(w.h, L.h) * 0.6) L.ws.push(w); else lines.push({ y: w.y, h: w.h, ws: [w] }); }
+        return lines.map((L) => L.ws.sort((a, b) => a.x - b.x).map((w) => w.t).join(' ')).join(' ').replace(/\|/g, '/');
+      }));
+      items.push({ y: G.T.top, text: rows.map((r) => '| ' + r.join(' | ') + ' |').join('\n') });
+    }
+    items.sort((a, b) => a.y - b.y);
+    return items.map((it) => it.text).filter(Boolean).join('\n\n');
+  }
+  async function ocr(file, onProgress) {
+    const cv = await imageCanvas(file);
+    let found = null;
+    try { found = findTables(cv); } catch (e) { found = null; }
+    const withT = !!(found && found.tables.length);
+    await loadScript(TESS, 'Tesseract');
+    const worker = await root.Tesseract.createWorker('deu', 1, { logger: (m) => { if (m && m.status === 'recognizing text') onProgress(m.progress || 0); } });
+    try {
+      const res = await worker.recognize(withT ? found.clean : cv, {}, { text: true, blocks: withT });
+      const data = (res && res.data) || {};
+      if (withT && data.blocks) return tableText(data, found.tables);
+      return cleanOcr(data.text);
+    } finally { worker.terminate(); }
+  }
+
+  // =====================================================================
+  // Hauptseite: Text eingeben, Aussehen wählen, Vorschau, speichern
+  // =====================================================================
+  function viewIntro() {
+    ctx.screen({ title: 'Handschrift', back: '#/', color: '#2F6FDE' },
+      el('section', { class: 'card hw-intro' },
+        el('div', { class: 'hw-intro-ic' }, icon('pencil')),
+        el('h2', { text: 'Text in deiner Handschrift' }),
+        el('p', { text: 'Du schreibst jedes Zeichen 3× auf dem iPad oder Handy. Danach schreibt die Lernapp jeden Text in deiner Schrift – mit Überschriften, Textmarker und Unterstreichen.' }),
+        el('p', { text: 'Als GoodNotes-Datei sind es echte Stiftstriche: Du kannst sie radieren, verschieben und umfärben.' }),
+        el('p', { class: 'small muted', text: 'Dauert etwa 15 Minuten. Du kannst jederzeit aufhören und später weitermachen. Mit Apple Pencil wird es am schönsten.' }),
+        el('a', { class: 'btn primary block', href: '#/schrift/lernen/0' }, 'Schrift anlernen'),
+        el('button', { class: 'btn ghost block', type: 'button', onclick: importFont }, 'Gesicherte Schrift laden')));
+  }
+
+  const SEGS = [
+    ['paper', 'Papier', [['kariert', 'Kariert'], ['liniert', 'Liniert'], ['blanko', 'Blanko']]],
+    ['size', 'Größe', [['klein', 'Klein'], ['mittel', 'Mittel'], ['gross', 'Groß']]],
+    ['pen', 'Stift', [['schwarz', 'Schwarz'], ['blau', 'Blau']]],
+    ['accent', 'Farbig', [['blau', 'Blau'], ['rot', 'Rot'], ['gruen', 'Grün'], ['lila', 'Lila']]],
+    ['marker', 'Marker', [['gelb', 'Gelb'], ['gruen', 'Grün'], ['pink', 'Pink'], ['blau', 'Blau'], ['orange', 'Orange']]],
+    ['mess', 'Schrift', [['ordentlich', 'Ordentlich'], ['normal', 'Normal'], ['locker', 'Locker']]],
+    ['width', 'Stiftdicke', [['fein', 'Fein'], ['normal', 'Normal'], ['dick', 'Dick']]],
+    ['gap', 'Abstand', [['eng', 'Eng'], ['normal', 'Normal'], ['weit', 'Weit']]],
+  ];
+
+  // Karte „Aussehen“ (aufklappbar) mit Knopfreihen; onChange zeichnet neu
+  function optCard(segs, opts, onChange) {
+    const rows = segs.map(([key, label, choices]) => el('div', { class: 'hw-opt' },
+      el('span', { class: 'hw-opt-l', text: label }),
+      el('div', { class: 'seg hw-seg' + (key === 'marker' || key === 'accent' ? ' swatches' : '') }, choices.map(([id, txt]) => {
+        const b = el('button', { class: 'seg-btn' + (opts[key] === id ? ' on' : ''), type: 'button', 'data-k': key, 'data-v': id, onclick: () => {
+          opts[key] = id; saveOpts(opts);
+          b.parentNode.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('on', x === b));
+          onChange();
+        } }, key === 'marker' ? el('span', { class: 'hw-sw', style: { background: rgbCss(MARK[id]) } }) : key === 'accent' ? el('span', { class: 'hw-sw ink', style: { background: rgbCss(RGB[id]) } }) : null, txt);
+        return b;
+      }))));
+    const hasPaper = segs.some(([k]) => k === 'paper');
+    return el('details', { class: 'card hw-opts' }, el('summary', {}, el('b', { text: 'Aussehen' }), el('span', { class: 'small muted', text: hasPaper ? 'Papier, Größe, Farben' : 'Größe, Farben' })), rows,
+      el('button', { class: 'btn ghost block', type: 'button', onclick: () => { opts.seed = (opts.seed % 100000) + 1 + Math.floor(Math.random() * 999); saveOpts(opts); onChange(); } }, 'Anders mischen'));
+  }
+
+  function viewMain() {
+    loadFont();
+    const done = doneCount();
+    if (!done) return viewIntro();
+    const opts = loadOpts();
+    let L = null;
+    const ta = el('textarea', { class: 'hw-text', rows: 9, spellcheck: 'true', placeholder: 'Text hier eintippen oder einfügen …\n\n# Überschrift\nDas ist ==wichtig== und das __unterstrichen__.\n- erster Punkt\n- zweiter Punkt' });
+    ta.value = loadText();
+    const pagesBox = el('div', { class: 'hw-pages' });
+    const info = el('p', { class: 'small muted hw-info' });
+    const warn = el('div', { class: 'hw-warn', hidden: true });
+    let timer = 0;
+    const refresh = () => {
+      timer = 0;
+      saveText(ta.value);
+      L = layout(ta.value, opts);
+      pagesBox.innerHTML = '';
+      const hasText = ta.value.trim().length > 0;
+      if (hasText) L.pages.forEach((p, k) => pagesBox.appendChild(el('div', { class: 'hw-sheetpage', html: pageSvg(p, L), 'aria-label': 'Seite ' + (k + 1) })));
+      info.textContent = hasText ? L.pages.length + (L.pages.length === 1 ? ' Seite' : ' Seiten') + ' · A4' : 'Hier erscheint dein Text in deiner Schrift.';
+      const miss = [...L.missing];
+      warn.hidden = !miss.length;
+      warn.innerHTML = '';
+      if (miss.length) {
+        const first = CHARS.indexOf(miss.find((c) => CHARS.includes(c)));
+        warn.append(...[icon('alert'), el('span', {}, el('b', { text: 'Noch nicht geschrieben: ' }), miss.slice(0, 12).join('  ') + (miss.length > 12 ? ' …' : '')),
+          first >= 0 ? el('a', { class: 'link-sm', href: '#/schrift/lernen/' + first }, 'Jetzt schreiben') : null].filter(Boolean));
+      }
+      exportBtns.forEach((b) => { b.disabled = !hasText; });
+    };
+    const schedule = () => { if (timer) clearTimeout(timer); timer = setTimeout(refresh, 250); };
+    ta.addEventListener('input', schedule);
+
+    // Werkzeugleiste: Auswahl einrahmen oder Zeilenanfang ändern
+    const wrapSel = (mk) => {
+      const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value;
+      const before = v.slice(0, s), sel = v.slice(s, e), after = v.slice(e);
+      if (before.endsWith(mk) && after.startsWith(mk)) {
+        ta.value = before.slice(0, -mk.length) + sel + after.slice(mk.length);
+        ta.setSelectionRange(s - mk.length, e - mk.length);
+      } else if (sel.startsWith(mk) && sel.endsWith(mk) && sel.length >= 2 * mk.length) {
+        ta.value = before + sel.slice(mk.length, -mk.length) + after;
+        ta.setSelectionRange(s, e - 2 * mk.length);
+      } else {
+        // Leerzeichen am Rand der Auswahl draußen lassen
+        const lead = /^\s*/.exec(sel)[0], trail = /\s*$/.exec(sel)[0];
+        const core = sel.slice(lead.length, sel.length - trail.length);
+        ta.value = before + lead + mk + core + mk + trail + after;
+        const a = s + lead.length + mk.length;
+        ta.setSelectionRange(a, a + core.length);
+      }
+      ta.focus(); schedule();
+    };
+    const linePrefix = (re, pre) => {
+      const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+      const a = v.lastIndexOf('\n', s - 1) + 1;
+      let b = v.indexOf('\n', Math.max(e - (e > s && v[e - 1] === '\n' ? 1 : 0), s));
+      if (b < 0) b = v.length;
+      const lines = v.slice(a, b).split('\n');
+      const allOn = lines.every((l) => !l.trim() || re.test(l));
+      const out = lines.map((l) => (!l.trim() ? l : allOn ? l.replace(re, '') : pre + l.replace(/^#{1,2}\s+|^\s*[-*•]\s+/, ''))).join('\n');
+      ta.value = v.slice(0, a) + out + v.slice(b);
+      ta.setSelectionRange(a, a + out.length);
+      ta.focus(); schedule();
+    };
+    // Tabelle einfügen: markierte Zeilen (Spalten mit Tab oder ;) werden zur Tabelle, sonst eine leere Vorlage
+    const insertTable = () => {
+      const v = ta.value, s = ta.selectionStart, e = ta.selectionEnd;
+      const sel = v.slice(s, e).replace(/\n+$/, '');
+      const lines = sel.split('\n').filter((l) => l.trim());
+      if (lines.length && lines.every(isTableLine)) return;
+      const tbl = lines.length ? lines.map((l) => '| ' + l.split(/\t|;| {2,}/).map((c) => c.trim()).join(' | ') + ' |').join('\n') : '| Begriff | Erklärung |\n|  |  |\n|  |  |';
+      const before = v.slice(0, s), after = v.slice(s + sel.length);
+      const pre = before && !before.endsWith('\n') ? '\n' : '', post = after && !after.startsWith('\n') ? '\n' : '';
+      ta.value = before + pre + tbl + post + after;
+      const a0 = before.length + pre.length;
+      ta.setSelectionRange(a0, a0 + tbl.length);
+      ta.focus(); schedule();
+    };
+    const tool = (cls, label, fn, title) => el('button', { class: 'hw-tool ' + cls, type: 'button', title: title || label, onmousedown: (e) => e.preventDefault(), onclick: fn }, label);
+    const photoBtn = el('button', { class: 'btn ghost hw-photo', type: 'button', onclick: () => pickFile('image/*', runOcr) }, icon('image'), 'Text aus Foto');
+    const ocrState = el('div', { class: 'hw-ocr', hidden: true });
+    async function runOcr(file) {
+      photoBtn.disabled = true;
+      ocrState.hidden = false;
+      const bar = el('i');
+      ocrState.innerHTML = '';
+      ocrState.append(el('span', { class: 'small', text: 'Text wird erkannt …' }), el('span', { class: 'hw-bar' }, bar));
+      try {
+        const text = await ocr(file, (p) => { bar.style.width = Math.round(p * 100) + '%'; });
+        if (!text) { toast('Kein Text gefunden'); return; }
+        const v = ta.value, s = ta.selectionStart;
+        const ins = (s > 0 && v[s - 1] !== '\n' ? '\n\n' : '') + text + '\n';
+        ta.value = v.slice(0, s) + ins + v.slice(s);
+        toast('Text erkannt – bitte kurz prüfen');
+        schedule();
+      } catch (e) {
+        toast(navigator.onLine === false ? 'Für „Text aus Foto“ braucht die App Internet' : 'Texterkennung hat nicht geklappt');
+      } finally { photoBtn.disabled = false; ocrState.hidden = true; }
+    }
+
+    const optsCard = optCard(SEGS, opts, refresh);
+
+    const busy = (btn, on) => { btn.disabled = on; btn.classList.toggle('busy', on); };
+    const gnBtn = el('button', { class: 'btn primary block', type: 'button', onclick: async () => {
+      if (!L) refresh();
+      busy(gnBtn, true);
+      try {
+        const title = titleOf(ta.value);
+        const thumb = await thumbnail(L.pages[0], L);
+        const bytes = await X.toGoodnotes(docOf(L, title), thumb);
+        const file = new File([bytes], fileBase(title) + '.goodnotes', { type: 'application/octet-stream' });
+        readySheet(file, 'gn');
+      } catch (e) { console.error(e); toast('Datei konnte nicht erstellt werden'); } finally { busy(gnBtn, false); }
+    } }, icon('book'), 'Für GoodNotes speichern');
+    const pdfBtn = el('button', { class: 'btn ghost block', type: 'button', onclick: async () => {
+      if (!L) refresh();
+      busy(pdfBtn, true);
+      try {
+        const title = titleOf(ta.value);
+        const bytes = await X.toPdf(docOf(L, title));
+        readySheet(new File([bytes], fileBase(title) + '.pdf', { type: 'application/pdf' }), 'pdf');
+      } catch (e) { console.error(e); toast('PDF konnte nicht erstellt werden'); } finally { busy(pdfBtn, false); }
+    } }, 'Als PDF speichern');
+    const exportBtns = [gnBtn, pdfBtn];
+
+    ctx.screen({ title: 'Handschrift', sub: 'Deine Schrift: ' + done + ' von ' + CHARS.length + ' Zeichen', back: '#/', color: '#2F6FDE', cls: 'hw-page-main',
+      right: el('a', { class: 'icon-btn', href: '#/schrift/zeichen', 'aria-label': 'Deine Schrift bearbeiten' }, icon('pencil')) },
+      done < CHARS.length ? el('a', { class: 'card hw-more', href: '#/schrift/lernen/' + Math.max(0, CHARS.findIndex((c) => !rawSamples(c).length)) },
+        el('span', {}, el('b', { text: 'Noch ' + (CHARS.length - done) + ' Zeichen schreiben' }), el('span', { class: 'small muted', text: 'Fehlende Zeichen bleiben sonst leer.' })), icon('chev', 'chev')) : null,
+      el('a', { class: 'card hw-more hw-blatt-link', href: '#/schrift/blatt' }, el('span', { class: 'hw-blatt-ic' }, icon('cards')),
+        el('span', {}, el('b', { text: 'Arbeitsblatt ausfüllen' }), el('span', { class: 'small muted', text: 'Antworten in deiner Schrift auf ein PDF oder Foto schreiben' })), icon('chev', 'chev')),
+      el('section', { class: 'card hw-editor' },
+        el('div', { class: 'hw-tools' },
+          tool('t-head', 'Überschrift', () => linePrefix(/^#{1,2}\s+/, '# ')),
+          tool('t-hl', 'Markieren', () => wrapSel('==')),
+          tool('t-ul', 'Unterstreichen', () => wrapSel('__')),
+          tool('t-col', 'Farbig', () => wrapSel('**')),
+          tool('t-list', '• Liste', () => linePrefix(/^\s*[-*•]\s+/, '- ')),
+          tool('t-table', 'Tabelle', insertTable)),
+        ta,
+        el('p', { class: 'small muted hw-help', text: 'Text markieren, dann oben antippen. Oder selbst tippen: # Überschrift · ==markiert== · __unterstrichen__ · **farbig** · - Liste · | Tabelle | mit | Strichen |' }),
+        photoBtn, ocrState),
+      warn,
+      optsCard,
+      el('div', { class: 'row-head' }, el('h2', { text: 'Vorschau' }), info),
+      pagesBox,
+      el('section', { class: 'card hw-export' }, gnBtn, pdfBtn,
+        el('p', { class: 'small muted', text: 'GoodNotes: Datei teilen → GoodNotes. Es wird ein neues Notizbuch. Seiten oder Teile kannst du mit dem Lasso in andere Notizbücher kopieren.' })));
+    refresh();
+  }
+
+  // =====================================================================
+  // Arbeitsblatt ausfüllen: Antworten in deiner Schrift auf ein PDF, ein Foto oder eine Lernapp-Datei
+  // =====================================================================
+  // Speicher für das Blatt (Bilder sind zu groß für localStorage)
+  const idb = (() => {
+    let dbp = null;
+    const open = () => dbp || (dbp = new Promise((ok, bad) => {
+      const r = indexedDB.open('lernapp-hand', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => { dbp = null; bad(r.error); };
+    }));
+    const run = (mode, fn) => open().then((db) => new Promise((ok, bad) => {
+      const t = db.transaction('kv', mode), req = fn(t.objectStore('kv'));
+      t.oncomplete = () => ok(req.result);
+      t.onerror = () => bad(t.error);
+    }));
+    return { get: (k) => run('readonly', (s) => s.get(k)), set: (k, v) => run('readwrite', (s) => s.put(v, k)), del: (k) => run('readwrite', (s) => s.delete(k)) };
+  })();
+  let SHEET = null;
+  const A4PT = [595.28, 841.89];
+  const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+
+  function bytesOfDataUrl(u) {
+    const b = atob(u.slice(u.indexOf(',') + 1)), out = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
+    return out;
+  }
+  // Seite aus einem Bild: neu als JPEG (höchstens maxPx), Größe in PDF-Punkt (ohne Angabe: A4, wenn es ungefähr passt)
+  async function pageFromImage(src, wPt, hPt, maxPx) {
+    const im = await loadImg(src);
+    const k = Math.min(1, (maxPx || 2200) / Math.max(im.naturalWidth, im.naturalHeight));
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(im.naturalWidth * k)); cv.height = Math.max(1, Math.round(im.naturalHeight * k));
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0, cv.width, cv.height);
+    if (!(wPt > 0 && hPt > 0)) {
+      const r = cv.height / cv.width, a4 = A4PT[1] / A4PT[0];
+      if (Math.abs(r - a4) / a4 < 0.08) [wPt, hPt] = A4PT;
+      else if (Math.abs(1 / r - a4) / a4 < 0.08) [hPt, wPt] = A4PT;
+      else { wPt = A4PT[0]; hPt = A4PT[0] * r; }
+    }
+    return { w: wPt, h: hPt, img: cv.toDataURL('image/jpeg', 0.85), px: cv.width, py: cv.height };
+  }
+  async function pagesFromPdf(file, onProgress) {
+    await loadScript(PDFJS, 'pdfjsLib');
+    const lib = root.pdfjsLib;
+    lib.GlobalWorkerOptions.workerSrc = PDFJS.replace('pdf.min.js', 'pdf.worker.min.js');
+    const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    const out = [], n = Math.min(pdf.numPages, 12);
+    for (let i = 1; i <= n; i++) {
+      const pg = await pdf.getPage(i);
+      const v1 = pg.getViewport({ scale: 1 });
+      const v = pg.getViewport({ scale: Math.min(3, 2200 / Math.max(v1.width, v1.height)) });
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(v.width); cv.height = Math.round(v.height);
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      await pg.render({ canvasContext: g, viewport: v }).promise;
+      out.push({ w: v1.width, h: v1.height, img: cv.toDataURL('image/jpeg', 0.85), px: cv.width, py: cv.height });
+      if (onProgress) onProgress(i / n);
+    }
+    try { pdf.destroy(); } catch (e) { /* egal */ }
+    return out;
+  }
+  // Datei -> Blatt { title, pages: [{ w, h, img, px, py }], fields: [...] }
+  async function readSheetFile(file, onProgress) {
+    const name = String(file.name || '');
+    const title = name.replace(/\.[^.]+$/, '').replace(/\.lernblatt$/i, '').trim() || 'Arbeitsblatt';
+    const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 8).arrayBuffer()));
+    if (head.startsWith('%PDF')) return { title, pages: await pagesFromPdf(file, onProgress), fields: [] };
+    if (head.trim().startsWith('{') || /\.json$/i.test(name)) {
+      const data = JSON.parse(await file.text());
+      if (!data || data.app !== 'lernapp-blatt' || !Array.isArray(data.pages) || !data.pages.length) throw new Error('kein Blatt');
+      const pages = [];
+      for (const p of data.pages.slice(0, 20)) {
+        if (!/^data:image\/(jpeg|png|webp);base64,/.test(String(p.img || ''))) throw new Error('kein Blatt');
+        pages.push(await pageFromImage(p.img, +p.w, +p.h, 2200));
+        if (onProgress) onProgress(pages.length / data.pages.length);
+      }
+      const num = (v) => (Number.isFinite(+v) ? +v : 0);
+      const fields = (Array.isArray(data.fields) ? data.fields : []).filter((f) => f && typeof f === 'object').map((f) => {
+        const p = Math.max(0, Math.min(pages.length - 1, num(f.p) | 0));
+        const o = { p, x: num(f.x), y: num(f.y), w: Math.max(4, num(f.w) || 100), h: Math.max(4, num(f.h) || 16), text: String(f.text == null ? '' : f.text), kind: f.kind === 'line' ? 'line' : 'box' };
+        if (num(f.pitch) > 0) o.pitch = num(f.pitch);
+        if (num(f.size) > 0) o.size = num(f.size);
+        if (f.align === 'center') o.align = 'center';
+        return o;
+      });
+      return { title: String(data.title || title).slice(0, 80), pages, fields };
+    }
+    if (/^image\//.test(file.type) || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(name)) {
+      const url = URL.createObjectURL(file);
+      try { return { title, pages: [await pageFromImage(url, 0, 0, 2200)], fields: [] }; } finally { URL.revokeObjectURL(url); }
+    }
+    throw new Error('Dateityp');
+  }
+  const saveSheetNow = () => idb.set('sheet', SHEET).catch(() => toast('Blatt konnte auf dem Gerät nicht gespeichert werden'));
+  let sheetTimer = 0;
+  const saveSheet = () => { clearTimeout(sheetTimer); sheetTimer = setTimeout(saveSheetNow, 400); };
+  function sheetDoc(L, sheet) {
+    return { title: sheet.title || 'Arbeitsblatt', size: L.size, paper: L.paper, pages: L.pages.map((p, k) => {
+      const sp = sheet.pages[k];
+      return { size: p.size, bg: { jpeg: bytesOfDataUrl(sp.img), w: sp.px, h: sp.py }, strokes: p.strokes.map((s) => ({ cmds: X.smoothCmds(s.pts), width: s.width, rgba: s.rgba, hl: !!s.hl })) };
+    }) };
+  }
+
+  // Datei wählen und als Blatt öffnen
+  function openSheet(btn) {
+    pickFile('', async (file) => {
+      if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+      try {
+        const sh = await readSheetFile(file, null);
+        SHEET = sh;
+        await saveSheetNow();
+        toast(sh.fields.length ? 'Blatt geöffnet: ' + sh.fields.length + (sh.fields.length === 1 ? ' Antwort' : ' Antworten') : 'Blatt geöffnet – tippe auf „+ Feld“');
+        sheetEditor();
+      } catch (e) {
+        const known = e && (e.message === 'Dateityp' || e.message === 'kein Blatt' || e instanceof SyntaxError);
+        if (!known) console.error(e);
+        toast(e && e.message === 'Dateityp' ? 'Bitte ein PDF, ein Foto oder eine Arbeitsblatt-Datei wählen'
+          : e && e.message === 'kein Blatt' || e instanceof SyntaxError ? 'Diese Datei ist kein Arbeitsblatt'
+            : navigator.onLine === false ? 'Für PDFs braucht die App einmal Internet' : 'Datei konnte nicht geöffnet werden');
+      } finally { if (btn) { btn.disabled = false; btn.classList.remove('busy'); } }
+    });
+  }
+  async function viewSheet() {
+    loadFont();
+    if (!doneCount()) return viewIntro();
+    const hash = location.hash;
+    if (!SHEET) { try { SHEET = (await idb.get('sheet')) || null; } catch (e) { SHEET = null; } }
+    if (location.hash !== hash) return;
+    if (!SHEET || !SHEET.pages || !SHEET.pages.length) { SHEET = null; return sheetStart(); }
+    sheetEditor();
+  }
+  function sheetStart() {
+    const btn = el('button', { class: 'btn primary block', type: 'button', onclick: () => openSheet(btn) }, 'Datei öffnen');
+    ctx.screen({ title: 'Arbeitsblatt', back: '#/schrift', color: '#2F6FDE', cls: 'hw-page-main' },
+      el('section', { class: 'card hw-intro' },
+        el('div', { class: 'hw-intro-ic' }, icon('cards')),
+        el('h2', { text: 'Arbeitsblatt ausfüllen' }),
+        el('p', { text: 'Öffne ein Arbeitsblatt als PDF oder Foto. Du tippst die Antworten ein, und sie stehen in deiner Handschrift auf dem Blatt – in Lücken, Kästchen und Tabellen.' }),
+        el('p', { class: 'small muted', text: 'Hast du eine fertige Arbeitsblatt-Datei (.json) mit Antworten, öffne einfach diese.' }),
+        btn));
+  }
+
+  function sheetEditor() {
+    const opts = loadOpts();
+    const sh = SHEET;
+    let L = null, sel = -1, adding = false, show = true, timer = 0;
+    const pageEls = sh.pages.map((p, pi) => {
+      const ink = el('div', { class: 'hw-bl-ink' });
+      const boxes = el('div', { class: 'hw-bl-boxes' });
+      const wrap = el('div', { class: 'hw-bl-page', style: { aspectRatio: p.w + ' / ' + p.h }, 'aria-label': 'Seite ' + (pi + 1) },
+        el('img', { class: 'hw-bl-bg', src: p.img, alt: '', draggable: 'false' }), ink, boxes);
+      // Tippen ins Blatt: neues Feld (wenn „+ Feld“ an ist), sonst Auswahl aufheben
+      boxes.addEventListener('click', (e) => {
+        if (e.target !== boxes) return;
+        if (!adding) { if (sel >= 0) select(-1); return; }
+        const r = boxes.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width * p.w, y = (e.clientY - r.top) / r.height * p.h;
+        const h = 22, w = Math.max(40, Math.min(p.w * 0.36, p.w - x - 6));
+        sh.fields.push({ p: pi, x: Math.max(0, Math.min(p.w - w, x - 4)), y: Math.max(0, Math.min(p.h - h, y - h / 2)), w, h, text: '', kind: 'box' });
+        setAdding(false);
+        sel = sh.fields.length - 1;
+        saveSheet(); renderList(); refresh(); focusEdit();
+      });
+      return { wrap, ink, boxes };
+    });
+    const list = el('div', { class: 'hw-bl-list' });
+    const warn = el('div', { class: 'hw-warn', hidden: true });
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const boxStyle = (b, f) => { const p = sh.pages[f.p]; Object.assign(b.style, { left: f.x / p.w * 100 + '%', top: f.y / p.h * 100 + '%', width: f.w / p.w * 100 + '%', height: f.h / p.h * 100 + '%' }); };
+
+    function renderBoxes() {
+      pageEls.forEach((pe) => { pe.boxes.querySelectorAll('.hw-fbox').forEach((n) => n.remove()); pe.boxes.classList.toggle('adding', adding); });
+      sh.fields.forEach((f, i) => {
+        const pe = pageEls[f.p];
+        if (!pe) return;
+        const cls = 'hw-fbox' + (i === sel ? ' sel' : '') + (show || i === sel ? ' show' : '') + (!String(f.text).trim() ? ' empty' : '') + (L && L.over.includes(i) ? ' over' : '');
+        const b = el('div', { class: cls, 'data-i': i }, el('span', { class: 'hw-fnum', text: String(i + 1) }), i === sel ? el('span', { class: 'hw-fsize', 'aria-label': 'Größe ändern' }) : null);
+        boxStyle(b, f);
+        pe.boxes.insertBefore(b, edit.parentNode === pe.boxes ? edit : null);
+        dragify(b, i);
+      });
+      placeEditor();
+    }
+    // kleiner Editor direkt unter (oder über) dem gewählten Feld: Antwort tippen, ohne zur Liste zu springen
+    const editTa = el('textarea', { class: 'hw-fedit-ta', rows: 1, spellcheck: 'true', 'aria-label': 'Antwort' });
+    const edit = el('div', { class: 'hw-fedit', hidden: true },
+      editTa,
+      el('div', { class: 'hw-fedit-btns' },
+        el('button', { class: 'btn ghost hw-fedit-del', type: 'button', onclick: () => removeField(sel) }, 'Löschen'),
+        el('button', { class: 'btn primary hw-fedit-ok', type: 'button', onclick: () => { editTa.blur(); select(-1); } }, 'Fertig')));
+    edit.addEventListener('click', (e) => e.stopPropagation());
+    editTa.addEventListener('input', () => {
+      const f = sh.fields[sel];
+      if (!f) return;
+      f.text = editTa.value;
+      grow(editTa);
+      const row = list.querySelector('.hw-bl-row[data-i="' + sel + '"] textarea');
+      if (row) { row.value = f.text; grow(row); }
+      saveSheet(); schedule();
+    });
+    function placeEditor() {
+      const f = sh.fields[sel];
+      if (!f || adding) { edit.hidden = true; return; }
+      const pe = pageEls[f.p], p = sh.pages[f.p];
+      if (edit.parentNode !== pe.boxes) pe.boxes.appendChild(edit);
+      edit.hidden = false;
+      if (document.activeElement !== editTa) { editTa.value = f.text; grow(editTa); }
+      const below = (f.y + f.h) / p.h < 0.78;
+      const pw = pe.wrap.clientWidth || 300, ew = Math.min(330, pw - 8);
+      Object.assign(edit.style, { width: ew + 'px', left: clamp(f.x / p.w * pw, 4, pw - ew - 4) + 'px', top: below ? (f.y + f.h) / p.h * 100 + '%' : '', bottom: below ? '' : (1 - f.y / p.h) * 100 + '%' });
+      edit.classList.toggle('above', !below);
+    }
+    function removeField(i) {
+      if (!sh.fields[i]) return;
+      sh.fields.splice(i, 1);
+      sel = sel === i ? -1 : sel > i ? sel - 1 : sel;
+      saveSheet(); renderList(); refresh();
+    }
+    // ausgewähltes Feld verschieben, an der Ecke größer/kleiner ziehen
+    function dragify(b, i) {
+      let st = null, moved = false;
+      b.addEventListener('pointerdown', (e) => {
+        if (i !== sel || adding || e.button > 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const f = sh.fields[i], p = sh.pages[f.p], r = pageEls[f.p].wrap.getBoundingClientRect();
+        st = { id: e.pointerId, x: e.clientX, y: e.clientY, f0: Object.assign({}, f), k: p.w / r.width, resize: e.target.classList.contains('hw-fsize'), p };
+        moved = false;
+        try { b.setPointerCapture(e.pointerId); } catch (err) { /* egal */ }
+      });
+      b.addEventListener('pointermove', (e) => {
+        if (!st || e.pointerId !== st.id) return;
+        const dx = (e.clientX - st.x) * st.k, dy = (e.clientY - st.y) * st.k, f = sh.fields[i];
+        if (Math.abs(dx) + Math.abs(dy) > 1.5) moved = true;
+        if (st.resize) { f.w = clamp(st.f0.w + dx, 10, st.p.w - f.x); f.h = clamp(st.f0.h + dy, 8, st.p.h - f.y); } else { f.x = clamp(st.f0.x + dx, 0, st.p.w - f.w); f.y = clamp(st.f0.y + dy, 0, st.p.h - f.h); }
+        boxStyle(b, f);
+        placeEditor();
+      });
+      const end = (e) => { if (!st || e.pointerId !== st.id) return; st = null; if (moved) { saveSheet(); refresh(); } };
+      b.addEventListener('pointerup', end);
+      b.addEventListener('pointercancel', end);
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (adding) return;
+        if (moved) { moved = false; return; }
+        if (sel !== i) select(i); else focusEdit();
+      });
+    }
+    function select(i) {
+      sel = i;
+      renderBoxes();
+      list.querySelectorAll('.hw-bl-row').forEach((r) => r.classList.toggle('sel', +r.dataset.i === i));
+    }
+    function focusEdit() { if (!edit.hidden) { editTa.focus({ preventScroll: true }); edit.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } }
+    function focusRow(i) {
+      const ta = list.querySelector('.hw-bl-row[data-i="' + i + '"] textarea');
+      if (ta) { ta.focus({ preventScroll: true }); ta.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    }
+    const grow = (ta) => { ta.style.height = 'auto'; ta.style.height = Math.max(44, ta.scrollHeight + 2) + 'px'; };
+    function renderList() {
+      list.innerHTML = '';
+      if (!sh.fields.length) list.appendChild(el('p', { class: 'small muted', text: 'Noch keine Felder. Tippe auf „+ Feld“ und dann auf die Stelle im Blatt, wo die Antwort hin soll.' }));
+      sh.fields.forEach((f, i) => {
+        const ta = el('textarea', { class: 'hw-bl-text', rows: 1, spellcheck: 'true', placeholder: 'Antwort ' + (i + 1), 'aria-label': 'Antwort ' + (i + 1) });
+        ta.value = f.text;
+        ta.addEventListener('input', () => { f.text = ta.value; grow(ta); if (sel === i) { editTa.value = f.text; grow(editTa); } saveSheet(); schedule(); });
+        ta.addEventListener('focus', () => { if (sel !== i) select(i); });
+        const del = el('button', { class: 'icon-btn hw-bl-del', type: 'button', 'aria-label': 'Feld ' + (i + 1) + ' löschen', onclick: () => removeField(i) }, icon('close'));
+        list.appendChild(el('div', { class: 'hw-bl-row' + (i === sel ? ' sel' : ''), 'data-i': i }, el('span', { class: 'hw-fnum', text: String(i + 1) }), ta, del));
+      });
+      requestAnimationFrame(() => list.querySelectorAll('textarea').forEach(grow));
+    }
+    function refresh() {
+      timer = 0;
+      L = layoutSheet(sh, opts);
+      L.pages.forEach((pg, k) => { pageEls[k].ink.innerHTML = pageSvg(pg, L, 0, true); });
+      renderBoxes();
+      const miss = [...L.missing];
+      warn.innerHTML = '';
+      const parts = [];
+      if (miss.length) {
+        const first = CHARS.indexOf(miss.find((c) => CHARS.includes(c)));
+        parts.push(el('span', {}, el('b', { text: 'Noch nicht geschrieben: ' }), miss.slice(0, 12).join('  ')), first >= 0 ? el('a', { class: 'link-sm', href: '#/schrift/lernen/' + first }, 'Jetzt schreiben') : null);
+      }
+      if (L.over.length) parts.push(el('span', {}, el('b', { text: 'Zu wenig Platz: ' }), 'Feld ' + L.over.map((i) => i + 1).join(', ') + ' – Feld antippen und an der Ecke größer ziehen.'));
+      warn.hidden = !parts.length;
+      if (parts.length) warn.append(...[icon('alert')].concat(parts).filter(Boolean));
+      exportBtns.forEach((b) => { b.disabled = !sh.fields.some((f) => String(f.text).trim()); });
+    }
+    const schedule = () => { if (timer) clearTimeout(timer); timer = setTimeout(refresh, 250); };
+    const addBtn = el('button', { class: 'hw-tool t-add', type: 'button', onclick: () => setAdding(!adding) }, '+ Feld');
+    function setAdding(on) {
+      adding = on;
+      addBtn.classList.toggle('on', on);
+      if (on) { sel = -1; editTa.blur(); toast('Tippe auf die Stelle im Blatt, wo die Antwort hin soll'); }
+      renderBoxes();
+    }
+    const showBtn = el('button', { class: 'hw-tool t-show on', type: 'button', onclick: () => { show = !show; showBtn.classList.toggle('on', show); renderBoxes(); } }, 'Felder zeigen');
+    const fileBtn = el('button', { class: 'hw-tool', type: 'button', onclick: () => openSheet(fileBtn) }, 'Anderes Blatt');
+
+    const busy = (btn, on) => { btn.disabled = on; btn.classList.toggle('busy', on); };
+    const gnBtn = el('button', { class: 'btn primary block', type: 'button', onclick: async () => {
+      if (!L) refresh();
+      busy(gnBtn, true);
+      try {
+        const doc = sheetDoc(L, sh);
+        const thumb = await thumbnail(L.pages[0], L, sh.pages[0].img);
+        const bytes = await X.toGoodnotes(doc, thumb);
+        readySheet(new File([bytes], fileBase(doc.title) + '.goodnotes', { type: 'application/octet-stream' }), 'gn');
+      } catch (e) { console.error(e); toast('Datei konnte nicht erstellt werden'); } finally { busy(gnBtn, false); }
+    } }, icon('book'), 'Für GoodNotes speichern');
+    const pdfBtn = el('button', { class: 'btn ghost block', type: 'button', onclick: async () => {
+      if (!L) refresh();
+      busy(pdfBtn, true);
+      try {
+        const doc = sheetDoc(L, sh);
+        readySheet(new File([await X.toPdf(doc)], fileBase(doc.title) + '.pdf', { type: 'application/pdf' }), 'pdf');
+      } catch (e) { console.error(e); toast('PDF konnte nicht erstellt werden'); } finally { busy(pdfBtn, false); }
+    } }, 'Als PDF speichern');
+    const exportBtns = [gnBtn, pdfBtn];
+
+    ctx.screen({ title: 'Arbeitsblatt', sub: sh.title || 'Arbeitsblatt', back: '#/schrift', color: '#2F6FDE', cls: 'hw-page-main' },
+      el('section', { class: 'card hw-bl-head' },
+        el('div', { class: 'hw-tools' }, addBtn, showBtn, fileBtn),
+        el('p', { class: 'small muted', text: 'Feld antippen: Antwort ändern, Feld verschieben oder an der Ecke unten rechts größer ziehen.' })),
+      warn,
+      el('div', { class: 'hw-bl-pages' }, pageEls.map((pe) => pe.wrap)),
+      el('section', { class: 'card hw-bl-answers' }, el('h2', { class: 'hw-h', text: 'Antworten' }), list),
+      optCard(SEGS.filter(([k]) => k !== 'paper' && k !== 'gap'), opts, refresh),
+      el('section', { class: 'card hw-export' }, gnBtn, pdfBtn,
+        el('p', { class: 'small muted', text: 'Das Blatt ist in GoodNotes der Hintergrund, deine Antworten sind echte Stiftstriche.' })));
+    renderList();
+    refresh();
+  }
+
+  // =====================================================================
+  // Navigation
+  // =====================================================================
+  function route(parts) {
+    const [a, b] = parts;
+    if (a === 'lernen') return viewLearn(b === undefined ? Math.max(0, CHARS.findIndex((c) => !rawSamples(c).length)) : +b);
+    if (a === 'zeichen') return viewChars();
+    if (a === 'blatt') return viewSheet();
+    return viewMain();
+  }
+  function init(c) { ctx = c; }
+
+  root.Hand = {
+    init, route, CHARS, GROUPS,
+    // für Tests
+    _debug: {
+      layout: (text, o) => layout(text, Object.assign({}, OPT_DEF, o || {})),
+      setFont: (g) => { FONT = { v: 1, g }; cache.clear(); saveFont(); },
+      font: () => loadFont(),
+      toSample, sampleToBox, parseInline, cleanOcr,
+      goodnotes: async (text, o) => { const L = layout(text, Object.assign({}, OPT_DEF, o || {})); const thumb = await thumbnail(L.pages[0], L); return X.toGoodnotes(docOf(L, titleOf(text)), thumb); },
+      pdf: async (text, o) => { const L = layout(text, Object.assign({}, OPT_DEF, o || {})); return X.toPdf(docOf(L, titleOf(text))); },
+      parseTable, findTables: (cv) => findTables(cv).tables.map((T) => ({ rows: T.rows.length - 1, cols: T.cols.length - 1, top: T.top })),
+      sheetLayout: (sh, o) => layoutSheet(sh, Object.assign({}, OPT_DEF, o || {})),
+      openSheetFile: async (file) => { SHEET = await readSheetFile(file, null); await saveSheetNow(); return SHEET; },
+      sheet: () => SHEET,
+      sheetGoodnotes: async (o) => { const L = layoutSheet(SHEET, Object.assign({}, OPT_DEF, o || {})); return X.toGoodnotes(sheetDoc(L, SHEET), await thumbnail(L.pages[0], L, SHEET.pages[0].img)); },
+      sheetPdf: async (o) => { const L = layoutSheet(SHEET, Object.assign({}, OPT_DEF, o || {})); return X.toPdf(sheetDoc(L, SHEET)); },
+    },
+  };
+})(window);
