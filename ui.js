@@ -66,7 +66,8 @@
     list: '<path d="M9 6.5h11M9 12h11M9 17.5h11" /><circle cx="4.5" cy="6.5" r="1" /><circle cx="4.5" cy="12" r="1" /><circle cx="4.5" cy="17.5" r="1" />',
     cell: '<path d="M12 3.5c4.6 0 8.5 3.6 8.5 8.3 0 4.8-3.7 8.7-8.6 8.7S3.5 16.8 3.5 12 7.4 3.5 12 3.5z" /><circle cx="10.5" cy="11" r="3.2" /><path d="M16 7.5h.01M16.5 15h.01M8 16.5h.01" />',
     image: '<rect x="3.5" y="5" width="17" height="14" rx="2" /><circle cx="9" cy="10" r="1.7" /><path d="M20.5 16.5l-5-5-8.5 7.5" />',
-    law: '<path d="M12 4v15.5M8 20h8M5 7.5h14M12 4.5l-1 3h2z" /><path d="M5.5 8l-3 6.5a3 3 0 0 0 6 0zM18.5 8l-3 6.5a3 3 0 0 0 6 0z" />'
+    law: '<path d="M12 4v15.5M8 20h8M5 7.5h14M12 4.5l-1 3h2z" /><path d="M5.5 8l-3 6.5a3 3 0 0 0 6 0zM18.5 8l-3 6.5a3 3 0 0 0 6 0z" />',
+    map: '<path d="M3.5 6.5l5.5-2.5 6 2.5 5.5-2.5v13.5l-5.5 2.5-6-2.5-5.5 2.5z" /><path d="M9 4v13.5M15 6.5V20" />'
   };
   function icon(name, cls) {
     const span = el('span', { class: 'ic' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true' });

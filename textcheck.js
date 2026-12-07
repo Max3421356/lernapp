@@ -1,10 +1,12 @@
-/* Lernapp – einfache Textprüfung für Schreibaufgaben (Englisch): Wörter, Sätze, Absätze, Kurzformen,
-   linking words, Meinung, Schluss. Wird von der App und vom Inhaltstest benutzt. */
+/* Lernapp – einfache Textprüfung für Schreibaufgaben (Englisch, Spanisch): Wörter, Sätze, Absätze, Kurzformen,
+   linking words / Konnektoren, Meinung, Schluss. Wird von der App und vom Inhaltstest benutzt. */
 (function (root) {
   'use strict';
   const low = (s) => String(s || '').toLowerCase().replace(/[’`´]/g, "'");
+  // zum Vergleichen: ohne Akzente (está = esta, ñ = n) – so zählen auch Wörter, bei denen der Akzent fehlt
+  const fold = (s) => low(s).normalize('NFD').replace(/[̀-ͯ]/g, '');
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const words = (s) => (String(s || '').match(/[A-Za-zÄÖÜäöüß0-9]+(?:'[A-Za-z]+)?/g) || []).length;
+  const words = (s) => (String(s || '').match(/[A-Za-z0-9À-ÖØ-öø-ÿ]+(?:'[A-Za-z]+)?/g) || []).length;
   const sentences = (s) => String(s || '').split(/[.!?]+/).map((x) => x.trim()).filter((x) => words(x) >= 2).length;
   // Absatz = Zeile mit mindestens 3 Wörtern (Leerzeilen dazwischen sind egal)
   const paragraphs = (s) => String(s || '').split(/\n+/).map((x) => x.trim()).filter((x) => words(x) >= 3);
@@ -16,7 +18,7 @@
     const m = /^(.*)\((\w+)\)(.*)$/.exec(p);
     return m ? [m[1] + m[3], m[1] + m[2] + m[3]].map((x) => x.trim()) : [p];
   }
-  const has = (text, phrase) => variants(phrase).some((v) => new RegExp('(^|[^a-z])' + esc(v) + '(?![a-z])').test(low(text)));
+  const has = (text, phrase) => { const t = fold(text); return variants(phrase).some((v) => new RegExp('(^|[^a-z0-9])' + esc(fold(v)) + '(?![a-z0-9])').test(t)); };
   const found = (text, list) => list.filter((p) => has(text, p));
   const bankWords = (bank) => (bank || []).flatMap((g) => g.words.map((w) => w[0]));
   // Prüfpunkte einer Schreibaufgabe: [{label, ok, hint}]
@@ -25,9 +27,11 @@
     for (const c of checks || []) {
       if (c.k === 'min') out.push({ label: 'Mindestens ' + c.n + ' Wörter', ok: words(text) >= c.n, hint: words(text) + ' Wörter' });
       else if (c.k === 'sentences') out.push({ label: 'Mindestens ' + c.n + ' Sätze', ok: sentences(text) >= c.n, hint: sentences(text) + ' Sätze' });
+      else if (c.k === 'paras') { const n = paragraphs(text).length; out.push({ label: c.label || 'Mindestens ' + c.n + ' Absätze', ok: n >= c.n, hint: n + ' Absätze' }); }
       else if (c.k === 'formal') { const cs = contractions(text); out.push({ label: 'Keine Kurzformen (formeller Stil)', ok: !cs.length, hint: cs.length ? 'gefunden: ' + cs.join(', ') : '' }); }
       else if (c.k === 'avoid') { const f = found(text, c.words); out.push({ label: c.label || 'Ohne ' + c.words.join(', '), ok: !f.length, hint: f.length ? 'gefunden: ' + f.join(', ') : '' }); }
       else if (c.k === 'any') { const f = found(text, c.words); out.push({ label: c.label, ok: f.length > 0, hint: f.length ? f.join(', ') : '' }); }
+      else if (c.k === 'count') { const f = found(text, c.words); out.push({ label: c.label, ok: f.length >= c.n, hint: f.length ? f.length + ': ' + f.join(', ') : 'keine gefunden' }); }
       else if (c.k === 'linking') { const f = found(text, bankWords(bank)); out.push({ label: 'Mindestens ' + c.n + ' linking words', ok: f.length >= c.n, hint: f.length ? f.join(', ') : 'keine gefunden' }); }
     }
     return out;
@@ -54,13 +58,36 @@
     ];
     return { checks, linking, words: n, paragraphs: paras.length };
   }
-  // linking words im Text markieren (für die Auswertung)
+  // Wörter im Text markieren (für die Auswertung); Akzente dürfen fehlen
+  const ACC = { a: '[aáà]', e: '[eéè]', i: '[ií]', o: '[oó]', u: '[uúü]', n: '[nñ]' };
+  const loose = (v) => esc(fold(v)).replace(/[aeioun]/g, (c) => ACC[c]);
   function markHtml(text, list) {
     const e = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const vs = list.flatMap(variants).sort((a, b) => b.length - a.length).map(esc);
+    const vs = list.flatMap(variants).sort((a, b) => b.length - a.length).map(loose);
     if (!vs.length) return e(text);
-    const re = new RegExp('(^|[^A-Za-z])(' + vs.join('|') + ')(?![A-Za-z])', 'gi');
+    const L = 'A-Za-zÀ-ÿ';
+    const re = new RegExp('(^|[^' + L + '])(' + vs.join('|') + ')(?![' + L + '])', 'gi');
     return e(text).replace(re, (m, pre, w) => pre + '<mark>' + w + '</mark>');
   }
-  root.TextCheck = { words, sentences, paragraphs, contractions, has, found, bankWords, runChecks, analyse, markHtml };
+  // Spanisch: häufige Wörter, die einen Akzent (oder ñ) brauchen – ohne geschrieben? → Hinweis „tambien → también“
+  const ACC_WORDS = ['están', 'también', 'habitación', 'salón', 'balcón', 'jardín', 'después', 'autobús', 'aquí', 'además', 'fácil', 'año', 'años',
+    'español', 'mañana', 'pequeño', 'pequeña', 'pequeños', 'pequeñas', 'baño', 'heladería', 'estación', 'cafetería', 'sofá', 'televisión', 'lámpara',
+    'estantería', 'detrás', 'río', 'día', 'días', 'música', 'fútbol', 'árbol', 'árboles', 'adiós', 'rápido', 'ciudad', 'qué', 'cómo', 'dónde', 'jardín',
+    'alemán', 'alemana', 'inglés', 'teléfono', 'número', 'película', 'plátano', 'compañero', 'compañera', 'señor', 'señora', 'niño', 'niña', 'niños'];
+  const ACC_MAP = new Map(ACC_WORDS.filter((w) => fold(w) !== w).map((w) => [fold(w), w]));
+  // qué, cómo, dónde nur in Fragen (sonst gibt es sie auch ohne Akzent)
+  const QUESTION_ONLY = new Set(['que', 'como', 'donde']);
+  function accentHints(text) {
+    const out = [];
+    const seen = new Set();
+    for (const m of String(text || '').matchAll(/(¿?)([A-Za-zÀ-ÿ]+)/g)) {
+      const raw = m[2], lw = raw.toLowerCase();
+      if (lw !== fold(lw) || !ACC_MAP.has(lw) || seen.has(lw)) continue;
+      if (QUESTION_ONLY.has(lw) && !m[1]) continue;
+      seen.add(lw);
+      out.push(raw + ' → ' + ACC_MAP.get(lw));
+    }
+    return out;
+  }
+  root.TextCheck = { words, sentences, paragraphs, contractions, has, found, bankWords, runChecks, analyse, markHtml, fold, accentHints };
 })(typeof window !== 'undefined' ? window : globalThis);

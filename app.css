@@ -927,3 +927,14 @@ html.dark .hw-bl-row.sel { background: #17284A; }
 .hw-fedit-btns { display: flex; gap: 8px; margin-top: 8px; }
 .hw-fedit-btns .btn { flex: 1; min-height: 40px; margin: 0; }
 .hw-fedit-del { color: var(--red); }
+
+/* ---------- Spanisch: Akzent-Tasten und Lesetexte ---------- */
+.accent-bar { display: flex; gap: 5px; margin: 8px 0 4px; }
+.acc-key { flex: 1 1 0; min-width: 0; max-width: 48px; height: 40px; padding: 0; border: 2px solid #C5CFDD; border-radius: 10px; background: #fff; color: var(--text); font: 600 19px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; cursor: pointer; }
+.acc-key:active { background: #E8F0FC; border-color: var(--accent, var(--blue)); }
+.read-card { border-left: 5px solid var(--accent, var(--blue)); font-size: 16.5px; line-height: 1.55; }
+.read-card p { margin: 6px 0; }
+.read-card .eyebrow { margin-bottom: 2px; }
+html.dark .acc-key { background: var(--field); border-color: #3A4658; }
+html.dark .acc-key:active { background: #17284A; }
+html.wide .ex .fig:not(.small) svg { max-height: calc(var(--vh, 1vh) * 66); }

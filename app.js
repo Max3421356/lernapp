@@ -275,7 +275,8 @@
       const mc = luecke.map((e) => asChoice(e, 4)).filter(Boolean);
       return shuffle(struct.concat(pics(1, 3), wahl.slice(2, 3), mc.slice(2, 4)));
     }
-    return luecke.slice(0, 4).concat(by('antwort').slice(0, 1));
+    // eigene Antwort (Deutsch) oder eigener Text (Fremdsprache) – das am wenigsten geübte zuerst
+    return luecke.slice(0, 4).concat(fresh(t.exercises.filter((e) => e.type === 'antwort' || e.type === 'schreiben')).slice(0, 1));
   }
   // Aufgaben eines Levels
   function levelItems(l) {
@@ -552,7 +553,7 @@
       s.gallery ? row('image', s.galleryName || 'Alle Bilder', '#/f/' + s.id + '/bilder', '#0E9F8E') : null,
       s.paragraphs ? row('law', 'Wichtige Paragrafen', '#/f/' + s.id + '/paragrafen', '#9C5B2E') : null,
       playlistOf(s).length ? row('play', 'Alle Videos', '#/f/' + s.id + '/videos', '#DD4238') : null,
-      s.wordbank ? row('book', 'Linking words', '#/f/' + s.id + '/woerter', '#0E9F8E') : null,
+      s.wordbank ? row('book', s.wordbankName || 'Linking words', '#/f/' + s.id + '/woerter', '#0E9F8E') : null,
       (s.exams || []).length ? row('exam', 'Probeklausur', '#/f/' + s.id + '/klausur', 'var(--navy)') : null,
       (s.essays || []).length ? row('pencil', ((s.levelNames || {}).essay || 'Probe-Text') + ' schreiben', '#/f/' + s.id + '/aufsaetze', '#8A4FD8') : null,
       row('alert', 'Häufige Fehler', '#/f/' + s.id + '/fehler', '#E8762B'),
@@ -753,7 +754,7 @@
         hasVideo(t) ? btn('play', 'Video', 'Erklärvideo' + (ventry && ventry.sec ? ' · ' + fmtDur(ventry.sec) : ''), () => playVideo(topicVideo(t)), seen.video) : null,
         btn('book', 'Erklärung', t.cards.length + ' Merkkarten + Beispiel', () => go('#/t/' + t.id + '/lernen'), seen.cards && seen.example),
         btn('pencil', 'Frei üben', 'Alle ' + t.exercises.length + ' Aufgaben', () => go('#/t/' + t.id + '/ueben'), false),
-        btn('alert', 'Häufige Fehler', t.mistakes.length + ' typische Fehler', () => go('#/t/' + t.id + '/fehler'), false)));
+        t.mistakes.length ? btn('alert', 'Häufige Fehler', t.mistakes.length + ' typische Fehler', () => go('#/t/' + t.id + '/fehler'), false) : null));
   }
 
   // ---------- Video ----------
@@ -1175,7 +1176,21 @@
     wenn: ['WENN('], wenn2: ['WENN('], zaehlenwenn: ['ZÄHLENWENN(', 'SUMMEWENN(', 'SUMME('], undoder: ['WENN(', 'UND(', 'ODER(', 'ZÄHLENWENN('],
     sverweis: ['SVERWEIS(', 'FALSCH', 'WAHR'], exam: ['WENN(', 'UND(', 'ODER(', 'ZÄHLENWENN(', 'SUMMEWENN(', 'SVERWEIS(', 'FALSCH', 'WAHR', 'SUMME(', 'MITTELWERT(']
   };
+  // Lesetext (z. B. Spanisch) über der Aufgabe
+  function readCard(ex, lang) {
+    return el('section', { class: 'card read-card', lang: lang || 'es' }, el('div', { class: 'eyebrow', text: ex.readTitle || 'Lies den Text' }),
+      String(ex.read).split('\n').map((p) => el('p', { text: p })));
+  }
   function viewExercise(ex, done, t) {
+    const node = viewExerciseBody(ex, done, t);
+    // Lesetext nach der Überschrift einfügen; bei zweispaltigen Aufgaben in die linke Spalte
+    if (ex.read && node && node.nodeType === 1) {
+      const host = node.querySelector(':scope > .ex-a') || node;
+      host.insertBefore(readCard(ex, langOf(ex)), host.children[1] || null);
+    }
+    return node;
+  }
+  function viewExerciseBody(ex, done, t) {
     switch (ex.type) {
       case 'formel': return viewFormel(ex, done, t);
       case 'wahl': return viewWahl(ex, done);
@@ -1194,6 +1209,30 @@
   const normA = (x) => String(x || '').toLowerCase().replace(/[’`´]/g, "'").replace(/[.,!?;:"“”„]/g, ' ').replace(/\s+/g, ' ').trim();
   // Deutsch: Groß/klein, Umlaute (ae/ä), Bindestriche und Leerzeichen sind egal
   const normDe = (x) => String(x || '').toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/[^a-z0-9]/g, '');
+  // Spanisch: Groß/klein, Satzzeichen (auch ¿ ¡) und doppelte Leerzeichen sind egal – Akzente nicht
+  const normEs = (x) => String(x || '').toLowerCase().replace(/[’`´]/g, "'").replace(/[.,!?;:"“”„«»¿¡()]/g, ' ').replace(/\s+/g, ' ').trim();
+  // ohne Akzente und ñ → n: nur Akzent vergessen?
+  const foldEs = (x) => normEs(x).normalize('NFD').replace(/[̀-ͯ]/g, '');
+  // Tasten für á é í ó ú ñ ü ¿ ¡ unter einem Eingabefeld (die Tastatur bleibt offen)
+  function accentBar(input) {
+    const bar = el('div', { class: 'accent-bar', role: 'group', 'aria-label': 'Sonderzeichen' });
+    for (const ch of ['á', 'é', 'í', 'ó', 'ú', 'ñ', 'ü', '¿', '¡']) {
+      const b = el('button', { type: 'button', class: 'acc-key', text: ch, 'aria-label': ch });
+      b.addEventListener('pointerdown', (e) => e.preventDefault());
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => {
+        if (input.disabled || input.readOnly) return;
+        const s = input.selectionStart == null ? input.value.length : input.selectionStart;
+        const e2 = input.selectionEnd == null ? s : input.selectionEnd;
+        input.value = input.value.slice(0, s) + ch + input.value.slice(e2);
+        input.focus();
+        try { input.setSelectionRange(s + ch.length, s + ch.length); } catch (err) { /* manche Felder */ }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      bar.appendChild(b);
+    }
+    return bar;
+  }
   function lev(a, b) {
     if (Math.abs(a.length - b.length) > 2) return 3;
     let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -1213,8 +1252,8 @@
   function viewLuecke(ex, done) {
     let attempts = 0, outcome = null;
     const mids = [];
-    const lang = langOf(ex), de = lang === 'de';
-    const norm = de ? normDe : normA;
+    const lang = langOf(ex), de = lang === 'de', es = lang === 'es';
+    const norm = de ? normDe : es ? normEs : normA;
     const wrap = el('div', { class: 'ex ex-luecke' });
     const gap = el('span', { class: 'gap' }, '…');
     const input = el('input', { type: 'text', class: 'v-input gap-input', placeholder: de ? 'Fachbegriff eintippen' : 'Wort eintippen', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done', lang });
@@ -1232,10 +1271,17 @@
       const known = (ex.wrong || []).find((w) => norm(w.t) === v);
       // Tippfehler nur, wenn die Eingabe nicht näher an einer typischen falschen Antwort liegt
       const typo = !ok && !known && de && ex.answers.some((a) => typoOk(norm(a), v)) && !(ex.wrong || []).some((w) => lev(norm(w.t), v) <= 1);
+      // Spanisch: nur der Akzent (oder ñ) fehlt bzw. ist zu viel → fast richtig
+      const accent = !ok && !known && es && ex.answers.find((a) => foldEs(a) === foldEs(input.value));
       if (typo) ok = true;
       const kmid = known && known.mid ? [known.mid] : [];
       fbSlot.innerHTML = '';
-      if (ok) {
+      if (accent) {
+        outcome = 'fast';
+        gap.classList.add('ok');
+        gap.textContent = accent;
+        fbSlot.appendChild(feedbackBox({ status: 'fast', title: 'Fast richtig – achte auf den Akzent', msgs: ['Richtig geschrieben: ' + accent + also()].concat(ex.explain ? [ex.explain] : []) }));
+      } else if (ok) {
         outcome = attempts === 1 ? 'first' : 'fast';
         gap.classList.add('ok');
         if (typo) gap.textContent = ex.answers[0];
@@ -1259,7 +1305,7 @@
     }
     put(wrap, el('div', { class: 'eyebrow ex-kind', text: de ? 'Tippe den Fachbegriff ein' : 'Tippe das fehlende Wort ein' }), el('p', { class: 'prompt', text: ex.prompt }),
       ex.img ? figure(ex.img, { hl: ex.hl }) : null,
-      el('section', { class: 'card gap-card' }, gapSentence(ex.text, gap, lang)), input, fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
+      el('section', { class: 'card gap-card' }, gapSentence(ex.text, gap, lang)), input, es ? accentBar(input) : null, fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
     return wrap;
   }
   // ---------- selbst schreiben: automatische Prüfpunkte, dann ein Mustertext ----------
@@ -1270,8 +1316,10 @@
   function viewSchreiben(ex, done) {
     let attempts = 0, outcome = null;
     const sub = subjectById(topicById(ex._topic)._subject);
+    const lang = sub.lang || 'en';
+    const langName = lang === 'es' ? 'Spanisch' : 'Englisch';
     const wrap = el('div', { class: 'ex ex-schreiben' });
-    const ta = el('textarea', { class: 'w-input', rows: 5, placeholder: 'Schreibe hier auf Englisch …', lang: 'en', spellcheck: 'true', autocapitalize: 'sentences' });
+    const ta = el('textarea', { class: 'w-input', rows: 5, placeholder: 'Schreibe hier auf ' + langName + ' …', lang, spellcheck: 'true', autocapitalize: 'sentences' });
     const wc = el('div', { class: 'small muted w-count' });
     const upd = () => { wc.textContent = TextCheck.words(ta.value) + ' Wörter'; };
     ta.addEventListener('input', upd);
@@ -1282,7 +1330,7 @@
     const btnNext = el('button', { class: 'btn primary', style: { display: 'none' }, onclick: () => done(outcome, []) }, 'Weiter');
     function finish(allOk) {
       outcome = allOk ? (attempts === 1 ? 'first' : 'fast') : 'shown';
-      fbSlot.appendChild(el('div', { class: 'solution' }, el('span', { class: 'small muted', text: 'So könnte es aussehen' }), el('p', { class: 'model', lang: 'en', text: ex.model }),
+      fbSlot.appendChild(el('div', { class: 'solution' }, el('span', { class: 'small muted', text: 'So könnte es aussehen' }), el('p', { class: 'model', lang, text: ex.model }),
         ex.explain ? el('p', { class: 'small', text: ex.explain }) : null));
       btnCheck.style.display = 'none';
       btnSol.style.display = 'none';
@@ -1294,14 +1342,18 @@
       attempts++;
       const res = TextCheck.runChecks(ta.value, ex.checks, sub.wordbank);
       const allOk = res.every((r) => r.ok);
+      // Spanisch: häufige Wörter ohne ihren Akzent (tambien → también)
+      const acc = lang === 'es' ? TextCheck.accentHints(ta.value) : [];
       fbSlot.innerHTML = '';
-      fbSlot.appendChild(el('div', { class: 'feedback ' + (allOk ? 'ok' : 'warn') }, el('b', { class: 'fb-title' }, fbIcon(allOk ? 'ok' : 'warn'), allOk ? 'Alle Punkte erfüllt' : 'Fast – schau dir die roten Punkte an'), checklistEl(res)));
+      fbSlot.appendChild(el('div', { class: 'feedback ' + (allOk ? 'ok' : 'warn') }, el('b', { class: 'fb-title' }, fbIcon(allOk ? 'ok' : 'warn'), allOk ? 'Alle Punkte erfüllt' : 'Fast – schau dir die roten Punkte an'), checklistEl(res),
+        acc.length ? el('p', { class: 'small', text: 'Akzente prüfen: ' + acc.join(', ') }) : null));
       if (allOk) finish(true);
       else { btnCheck.textContent = 'Nochmal prüfen'; btnSol.style.display = ''; }
       fbSlot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-    put(wrap, el('div', { class: 'eyebrow ex-kind', text: 'Schreibe selbst (auf Englisch)' }), el('p', { class: 'prompt', text: ex.prompt }),
-      el('section', { class: 'card task-card', lang: 'en' }, el('b', { text: ex.task })), ta, wc, fbSlot, el('div', { class: 'row-btns' }, btnSol, btnCheck, btnNext));
+    put(wrap, el('div', { class: 'eyebrow ex-kind', text: 'Schreibe selbst (auf ' + langName + ')' }), el('p', { class: 'prompt', text: ex.prompt }),
+      ex.img ? figure(ex.img) : null,
+      el('section', { class: 'card task-card', lang }, el('b', { text: ex.task })), ta, lang === 'es' ? accentBar(ta) : null, wc, fbSlot, el('div', { class: 'row-btns' }, btnSol, btnCheck, btnNext));
     return wrap;
   }
   const fbIcon = (cls) => el('span', { class: 'fb-ic' }, icon(cls === 'ok' ? 'check' : cls === 'warn' ? 'alert' : 'close'));
@@ -1536,8 +1588,9 @@
     }
     btnNext.addEventListener('click', () => done(outcome, []));
     draw();
+    if (langOf(ex) !== 'de') { answer.setAttribute('lang', langOf(ex)); chips.setAttribute('lang', langOf(ex)); }
     put(wrap, el('div', { class: 'eyebrow ex-kind', text: ex.imgs ? 'Tippe die Bilder der Reihe nach an' : 'Bring die Teile in die richtige Reihenfolge' }),
-      el('p', { class: 'prompt', text: ex.prompt }), answer, chips, fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
+      el('p', { class: 'prompt', text: ex.prompt }), ex.img && !ex.imgs ? figure(ex.img) : null, answer, chips, fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
     return wrap;
   }
   function viewKarte(ex, done) {
@@ -1783,21 +1836,26 @@
       fbSlot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     put(wrap, el('div', { class: 'eyebrow ex-kind', text: 'Kreuze in der Tabelle an' }), el('p', { class: 'prompt', text: ex.prompt }),
-      el('div', { class: 'tick-wrap' }, table), fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
+      ex.img ? figure(ex.img) : null, el('div', { class: 'tick-wrap' }, table), fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
     return wrap;
   }
 
   // ---------- eigene Antwort (Deutsch): die App sucht die wichtigen Fachbegriffe ----------
-  const normText = (x) => ' ' + String(x || '').toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
-  const normKey = (w) => String(w).toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/[^a-z0-9]+/g, ' ');
+  // Umlaute wie ae/oe/ue, andere Akzente (Spanisch: está, ñ) fallen weg
+  const deAcc = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const normText = (x) => ' ' + deAcc(String(x || '').toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const normKey = (w) => deAcc(String(w).toLowerCase().replace(/ß/g, 'ss').replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')).replace(/[^a-z0-9]+/g, ' ');
   function keyCheck(text, ex) {
     const n = normText(text);
     const res = ex.keys.map((k) => {
       const hits = k.any.filter((w) => n.includes(normKey(w)));
       return { label: k.label, ok: hits.length >= (k.min || 1) };
     });
+    // Textproduktion: Mindestlänge zählt wie ein Punkt
+    if (ex.minWords) { const nw = TextCheck.words(text); res.push({ label: 'Mindestens ' + ex.minWords + ' Wörter', ok: nw >= ex.minWords, hint: nw + ' Wörter' }); }
     const found = res.filter((r) => r.ok).length;
-    const need = Math.min(ex.need || ex.keys.length, ex.keys.length);
+    const all = res.length;
+    const need = Math.min((ex.need || ex.keys.length) + (ex.minWords ? 1 : 0), all);
     return { res, found, need, ok: found >= need };
   }
   function viewAntwort(ex, done) {
@@ -1824,12 +1882,13 @@
       fbSlot.innerHTML = '';
       fbSlot.appendChild(el('div', { class: 'feedback ' + (r.ok ? 'ok' : 'warn') },
         el('b', { class: 'fb-title' }, fbIcon(r.ok ? 'ok' : 'warn'), r.ok ? 'Die wichtigen Punkte sind drin' : 'Es fehlt noch etwas – schau dir die roten Punkte an'),
-        checklistEl(r.res), r.need < ex.keys.length ? el('p', { class: 'small', text: 'Nötig: ' + r.need + ' von ' + ex.keys.length + ' Punkten.' }) : null));
+        checklistEl(r.res), r.need < r.res.length ? el('p', { class: 'small', text: 'Nötig: ' + r.need + ' von ' + r.res.length + ' Punkten.' }) : null));
       if (r.ok) finish(true);
       else { btnCheck.textContent = 'Nochmal prüfen'; btnSol.style.display = ''; }
       fbSlot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-    put(wrap, el('div', { class: 'eyebrow ex-kind', text: 'Schreibe selbst' }), el('p', { class: 'prompt', text: ex.prompt }),
+    // Fächer mit Fremdsprache: Hier wird auf Deutsch geantwortet (Leseverstehen)
+    put(wrap, el('div', { class: 'eyebrow ex-kind', text: langOf(ex) === 'de' ? 'Schreibe selbst' : 'Antworte auf Deutsch' }), el('p', { class: 'prompt', text: ex.prompt }),
       ex.img ? figure(ex.img) : null,
       el('section', { class: 'card task-card' }, el('b', { text: ex.task })), ta, fbSlot, el('div', { class: 'row-btns' }, btnSol, btnCheck, btnNext));
     return wrap;
@@ -1919,16 +1978,17 @@
   // =====================================================================
   function wordbankBody(s) {
     return (s.wordbank || []).map((g) => el('section', { class: 'card wb-group' }, el('div', { class: 'wb-head' }, el('b', { text: g.name }), el('span', { class: 'small muted', text: g.hint })),
-      el('div', { class: 'wb-list' }, g.words.map((w) => el('div', { class: 'wb-row' }, el('span', { class: 'wb-en', lang: 'en', text: w[0] }), el('span', { class: 'wb-de', text: w[1] }))))));
+      el('div', { class: 'wb-list' }, g.words.map((w) => el('div', { class: 'wb-row' }, el('span', { class: 'wb-en', lang: s.lang || 'en', text: w[0] }), el('span', { class: 'wb-de', text: w[1] }))))));
   }
+  const wbName = (s) => s.wordbankName || 'Linking words';
   function viewWordbank(s) {
-    screen({ title: 'Linking words', sub: s.name, back: pathHash(s), color: s.color },
-      el('p', { class: 'muted', text: 'Die wichtigsten linking words für deinen Comment, nach Aufgabe sortiert. Am Satzanfang immer mit Komma: „However, …“' }), ...wordbankBody(s));
+    screen({ title: wbName(s), sub: s.name, back: pathHash(s), color: s.color },
+      el('p', { class: 'muted', text: s.wordbankIntro || 'Die wichtigsten linking words für deinen Comment, nach Aufgabe sortiert. Am Satzanfang immer mit Komma: „However, …“' }), ...wordbankBody(s));
   }
   function wordbankOverlay(s) {
     closeMenu();
-    const sheet = el('div', { class: 'menu-sheet wb-sheet', role: 'dialog', 'aria-label': 'Linking words' }, el('div', { class: 'menu-grab' }),
-      el('div', { class: 'menu-title', text: 'Linking words' }), ...wordbankBody(s),
+    const sheet = el('div', { class: 'menu-sheet wb-sheet', role: 'dialog', 'aria-label': wbName(s) }, el('div', { class: 'menu-grab' }),
+      el('div', { class: 'menu-title', text: wbName(s) }), ...wordbankBody(s),
       el('button', { class: 'btn ghost block', onclick: () => closeMenu() }, 'Schließen'));
     menuEl = el('div', { class: 'menu-ov', onclick: (e) => { if (e.target === menuEl) closeMenu(); } }, sheet);
     document.body.appendChild(menuEl);
@@ -1937,7 +1997,8 @@
   const essayById = (id) => { for (const s of SUBJECTS) for (const k of s.essays || []) if (k.id === id) return { k, s }; return null; };
   function viewEssays(s) {
     const name = (s.levelNames || {}).essay || 'Probe-Text';
-    const parts = [el('p', { class: 'muted', text: 'Schreibe einen ganzen Text. Danach prüft die App Länge, Absätze, linking words und Stil und zeigt dir einen Mustertext.' })];
+    const parts = [el('p', { class: 'muted', text: s.lang === 'es' ? 'Schreibe einen ganzen Text wie in der Klassenarbeit. Danach prüft die App Länge, Inhalt, Konnektoren und Absätze und zeigt dir einen Mustertext.'
+      : 'Schreibe einen ganzen Text. Danach prüft die App Länge, Absätze, linking words und Stil und zeigt dir einen Mustertext.' })];
     for (const k of s.essays || []) {
       const st = P.essays[k.id] || {};
       parts.push(el('section', { class: 'card exam-item' },
@@ -1950,7 +2011,8 @@
     const f = essayById(id);
     if (!f) return viewHome();
     const { k, s } = f;
-    const ta = el('textarea', { class: 'w-input essay-input', rows: 14, placeholder: 'Einleitung …\n\nHauptteil …\n\nSchluss …', lang: 'en', spellcheck: 'true', autocapitalize: 'sentences' });
+    const lang = s.lang || 'en';
+    const ta = el('textarea', { class: 'w-input essay-input', rows: 14, placeholder: s.essayPlaceholder || 'Einleitung …\n\nHauptteil …\n\nSchluss …', lang, spellcheck: 'true', autocapitalize: 'sentences' });
     ta.value = (P.essays[k.id] || {}).draft || '';
     const info = el('span', { class: 'small muted' });
     const upd = () => { info.textContent = TextCheck.words(ta.value) + ' / ' + k.minWords + ' Wörter · ' + TextCheck.paragraphs(ta.value).length + ' Absätze'; };
@@ -1960,18 +2022,28 @@
     ta.addEventListener('blur', save);
     upd();
     screen({ title: k.title, back: pathHash(s), color: s.color, cls: 'essay' },
-      el('section', { class: 'card task-card', lang: 'en' }, el('div', { class: 'eyebrow', text: 'Aufgabe' }), el('b', { text: k.task })),
-      el('p', { class: 'small muted', text: 'Schreibe Einleitung, Hauptteil (2–3 Absätze) und Schluss – jeden Absatz in eine neue Zeile. Dein Text wird automatisch gespeichert.' }),
-      el('div', { class: 'essay-bar' }, info, el('button', { class: 'btn small-btn', onclick: () => wordbankOverlay(s) }, 'Linking words')),
-      ta,
+      el('section', { class: 'card task-card', lang: lang === 'es' ? 'de' : lang }, el('div', { class: 'eyebrow', text: 'Aufgabe' }), el('b', { text: k.task })),
+      el('p', { class: 'small muted', text: s.essayHint || 'Schreibe Einleitung, Hauptteil (2–3 Absätze) und Schluss – jeden Absatz in eine neue Zeile. Dein Text wird automatisch gespeichert.' }),
+      el('div', { class: 'essay-bar' }, info, el('button', { class: 'btn small-btn', onclick: () => wordbankOverlay(s) }, wbName(s))),
+      ta, lang === 'es' ? accentBar(ta) : null,
       el('button', { class: 'btn primary block', style: { background: s.color }, onclick: () => submitEssay(k, s, ta.value) }, 'Fertig – prüfen'));
     flushEssay = save;
   }
   function submitEssay(k, s, text) {
     if (TextCheck.words(text) < 40) { toast('Dein Text ist noch sehr kurz.'); return; }
-    const a = TextCheck.analyse(text, { bank: s.wordbank, opinion: (s.lists || {}).opinion, conclude: (s.lists || {}).conclude, minWords: k.minWords });
-    const okN = a.checks.filter((c) => c.ok).length;
-    const got = okN >= 6 && a.checks[0].ok ? 3 : okN >= 4 ? 2 : 1;
+    let a, got;
+    if (k.checks) {
+      // eigene Prüfpunkte (Spanisch): Länge + Inhalt + Konnektoren + Absätze
+      const nw = TextCheck.words(text);
+      const checks = [{ label: 'Mindestens ' + k.minWords + ' Wörter', ok: nw >= k.minWords, hint: nw + ' Wörter' }].concat(TextCheck.runChecks(text, k.checks, s.wordbank));
+      const okN = checks.filter((c) => c.ok).length;
+      a = { checks, words: nw, paragraphs: TextCheck.paragraphs(text).length, linking: TextCheck.found(text, s.connectors || []) };
+      got = okN === checks.length ? 3 : okN >= Math.ceil(checks.length * 0.7) && checks[0].ok ? 2 : 1;
+    } else {
+      a = TextCheck.analyse(text, { bank: s.wordbank, opinion: (s.lists || {}).opinion, conclude: (s.lists || {}).conclude, minWords: k.minWords });
+      const okN = a.checks.filter((c) => c.ok).length;
+      got = okN >= 6 && a.checks[0].ok ? 3 : okN >= 4 ? 2 : 1;
+    }
     const er = P.essays[k.id] || {};
     P.essays[k.id] = Object.assign({}, er, { draft: text, best: Math.max(er.best || 0, got), last: today() });
     const lid = 'essay:' + k.id;
@@ -1990,16 +2062,18 @@
     const L = pathOf(s);
     const lvl = L.find((l) => l.id === 'essay:' + k.id);
     const next = lvl ? L[lvl.i + 1] : null;
-    const bank = TextCheck.bankWords(s.wordbank);
+    const bank = s.connectors || TextCheck.bankWords(s.wordbank);
+    const lang = s.lang || 'en';
     const toHtml = (t) => TextCheck.markHtml(t, bank).replace(/\n+/g, '<br><br>');
     screen({ title: k.title, back: pathHash(s), color: s.color },
       el('section', { class: 'card level-result', style: { '--c': s.color } }, el('div', { class: 'eyebrow', text: 'Auswertung' }), stars(got, 54),
         el('div', { class: 'big', text: got === 3 ? 'Sehr gut!' : got === 2 ? 'Gut gemacht!' : 'Ein Anfang!' }),
-        el('div', { class: 'muted', text: a.words + ' Wörter · ' + a.paragraphs + ' Absätze · ' + a.linking.length + ' linking words' })),
-      el('h2', { text: 'Automatisch geprüft' }), el('section', { class: 'card' }, checklistEl(a.checks)),
+        el('div', { class: 'muted', text: a.words + ' Wörter · ' + a.paragraphs + ' Absätze · ' + a.linking.length + (s.connectors ? ' Konnektoren' : ' linking words') })),
+      el('h2', { text: 'Automatisch geprüft' }), el('section', { class: 'card' }, checklistEl(a.checks),
+        lang === 'es' && TextCheck.accentHints(text).length ? el('p', { class: 'small', text: 'Akzente prüfen: ' + TextCheck.accentHints(text).join(', ') }) : null),
       el('h2', { text: 'Prüfe selbst' }), el('section', { class: 'card' }, el('ul', { class: 'checklist self' }, (s.essaySelf || []).map((t) => el('li', null, el('label', null, el('input', { type: 'checkbox' }), el('span', { text: ' ' + t })))))),
-      el('h2', { text: 'Dein Text' }), el('section', { class: 'card model-text', lang: 'en', html: toHtml(text) }),
-      el('details', { class: 'card model-box' }, el('summary', null, 'Mustertext anzeigen'), el('div', { class: 'model-text', lang: 'en', html: toHtml(k.model) })),
+      el('h2', { text: 'Dein Text' }), el('section', { class: 'card model-text', lang, html: toHtml(text) }),
+      el('details', { class: 'card model-box' }, el('summary', null, 'Mustertext anzeigen'), el('div', { class: 'model-text', lang, html: toHtml(k.model) })),
       next ? el('button', { class: 'btn primary block', style: { background: next.color }, onclick: () => go('#/level/' + encodeURIComponent(next.id)) }, 'Weiter: ' + nextName(next)) : null,
       el('div', { class: 'row-links' }, el('button', { class: 'link-btn', onclick: () => viewEssay(k.id) }, 'Text überarbeiten'), el('button', { class: 'link-btn', onclick: () => go(pathHash(s)) }, 'Zur Übersicht')));
   }
@@ -2108,8 +2182,11 @@
     examTimer = setInterval(tick, 1000);
   }
   // Klausur ohne Tabellenblatt (Biologie): jede Aufgabe ist eine Karte
+  const examLang = () => { const s = examState && subjectById(examState.k._subject); return (s && s.lang) || 'de'; };
   function examWidget(t, st, key) {
     const w = el('div', { class: 'exw' });
+    const lang = examLang();
+    if (t.read) w.appendChild(readCard(t, lang));
     if (t.img && t.type !== 'bild') w.appendChild(figure(t.img, { hl: t.hl }));
     if (t.type === 'wahl') {
       const list = el('div', { class: 'options' + (t.options.every((o) => o.img) ? ' imgs' : '') });
@@ -2121,9 +2198,9 @@
       w.appendChild(list);
     } else if (t.type === 'luecke') {
       const gap = el('span', { class: 'gap' }, st.answers[key] || '…');
-      const inp = el('input', { type: 'text', class: 'v-input gap-input', placeholder: 'Fachbegriff', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', lang: 'de', value: st.answers[key] || '' });
+      const inp = el('input', { type: 'text', class: 'v-input gap-input', placeholder: lang === 'de' ? 'Fachbegriff' : 'Wort', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', lang, value: st.answers[key] || '' });
       inp.addEventListener('input', () => { st.answers[key] = inp.value; gap.textContent = inp.value.trim() || '…'; });
-      put(w, el('section', { class: 'card gap-card' }, gapSentence(t.text, gap, 'de')), inp);
+      put(w, el('section', { class: 'card gap-card' }, gapSentence(t.text, gap, lang)), inp, lang === 'es' ? accentBar(inp) : null);
     } else if (t.type === 'bild') {
       const fig = figure(t.img, { cls: 'tap' });
       fig.svg.addEventListener('click', (ev) => {
@@ -2157,16 +2234,27 @@
       const state = st.answers[key] || (st.answers[key] = t.rows.map(() => t.cols.map(() => 0)));
       w.appendChild(el('div', { class: 'tick-wrap' }, tickTable(t, state)));
     } else if (t.type === 'antwort') {
-      const ta = el('textarea', { class: 'w-input', rows: 4, placeholder: 'Deine Antwort …', lang: 'de', spellcheck: 'true', autocapitalize: 'sentences' });
+      const tl = t.lang || 'de';
+      const ta = el('textarea', { class: 'w-input', rows: t.minWords ? 12 : 4, placeholder: tl === 'es' ? 'Escribe aquí …' : 'Deine Antwort …', lang: tl, spellcheck: 'true', autocapitalize: 'sentences' });
       ta.value = st.answers[key] || '';
-      ta.addEventListener('input', () => { st.answers[key] = ta.value; });
-      w.appendChild(ta);
+      const wc = t.minWords ? el('div', { class: 'small muted w-count' }) : null;
+      const upd = () => { if (wc) wc.textContent = TextCheck.words(ta.value) + ' / ' + t.minWords + ' Wörter'; };
+      ta.addEventListener('input', () => { st.answers[key] = ta.value; upd(); });
+      upd();
+      put(w, ta, tl === 'es' ? accentBar(ta) : null, wc);
     }
     return w;
   }
   const half = (x) => Math.round(x * 2) / 2;
   function scoreTask(t, ans) {
     if (t.type === 'wahl') { const ok = ans !== undefined && !!(t.options[ans] && t.options[ans].ok); return { p: ok ? t.points : 0, ok }; }
+    if (t.type === 'luecke' && examLang() === 'es') {
+      // Spanisch: genau richtig = volle Punkte, nur der Akzent fehlt = halbe Punkte
+      const v = normEs(ans);
+      if (v && t.answers.some((a) => normEs(a) === v)) return { p: t.points, ok: true };
+      const acc = !!v && t.answers.some((a) => foldEs(a) === foldEs(ans));
+      return { p: acc ? half(t.points / 2) : 0, ok: false, accent: acc };
+    }
     if (t.type === 'luecke') { const v = normDe(ans); const ok = !!v && t.answers.some((a) => typoOk(normDe(a), v)); return { p: ok ? t.points : 0, ok }; }
     if (t.type === 'bild') { const ok = !!ans && t.accept.includes(ans); return { p: ok ? t.points : 0, ok }; }
     if (t.type === 'ordnen') {
