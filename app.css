@@ -822,7 +822,8 @@ html.dark .pg-top-btn.on { background: #3A2E12; border-color: #8A6A1F; box-shado
 .hw-note { min-height: 20px; margin: 10px 2px 0; }
 .hw-btns { margin-top: 12px; }
 .hw-btns .btn { padding: 0 10px; }
-.hw-links { display: flex; justify-content: space-between; gap: 12px; margin: 8px 4px; }
+.hw-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; margin: 8px 4px; }
+.hw-guide-btn { border: 0; background: none; padding: 0; font-family: inherit; color: var(--accent, var(--blue)); cursor: pointer; }
 .hw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; margin-top: 10px; }
 .hw-tile { position: relative; aspect-ratio: 1 / 1; border-radius: 12px; border: 2px dashed #CBD3DE; display: grid; place-items: center; text-decoration: none; color: #9AA4B2; background: var(--soft); }
 .hw-tile.ok { border: 2px solid #D5DBE5; background: #fff; color: #1E1B1B; }

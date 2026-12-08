@@ -29,6 +29,113 @@
   const U = G.base - G.top; // Höhe eines Großbuchstabens = 1 Einheit
   const INK_U = 0.075;      // Strichdicke im Verhältnis zur Buchstabenhöhe
 
+  // Graue Vorlage im Schreibfeld: Druckschrift als Mittellinie. Maße: Grundlinie y = 0, Mittellinie −50,
+  // Oberlänge −92, Unterlänge +38 (passt genau auf die Hilfslinien G). [Breite, SVG-Pfad]
+  const GUIDE = {
+    a: [34, 'M34,-25A17,25 0 1 0 0,-25A17,25 0 1 0 34,-25M34,-50L34,0'],
+    b: [34, 'M0,-92L0,0M0,-25A17,25 0 1 1 34,-25A17,25 0 1 1 0,-25'],
+    c: [32, 'M31,-43A18,25 0 1 0 31,-7'],
+    d: [34, 'M34,-92L34,0M34,-25A17,25 0 1 0 0,-25A17,25 0 1 0 34,-25'],
+    e: [35, 'M1,-25L35,-25A17,25 0 1 0 31,-8.9'],
+    f: [30, 'M12,0L12,-76Q12,-92 28,-90M0,-50L26,-50'],
+    g: [34, 'M34,-25A17,25 0 1 0 0,-25A17,25 0 1 0 34,-25M34,-50L34,20Q34,38 16,38Q5,38 0,32'],
+    h: [32, 'M0,-92L0,0M0,-30Q2,-50 17,-50Q32,-50 32,-32L32,0'],
+    i: [6, 'M3,-50L3,0M3,-70L3,-69.5'],
+    j: [18, 'M16,-50L16,24Q16,38 4,38Q0,38 -2,35M16,-70L16,-69.5'],
+    k: [32, 'M0,-92L0,0M30,-50L2,-22M11,-30L32,0'],
+    l: [6, 'M3,-92L3,0'],
+    m: [48, 'M0,-50L0,0M0,-32Q1,-50 13,-50Q24,-50 24,-34L24,0M24,-34Q25,-50 37,-50Q48,-50 48,-34L48,0'],
+    n: [32, 'M0,-50L0,0M0,-30Q2,-50 17,-50Q32,-50 32,-32L32,0'],
+    o: [36, 'M36,-25A18,25 0 1 0 0,-25A18,25 0 1 0 36,-25'],
+    p: [34, 'M0,-50L0,38M0,-25A17,25 0 1 1 34,-25A17,25 0 1 1 0,-25'],
+    q: [34, 'M34,-50L34,38M34,-25A17,25 0 1 0 0,-25A17,25 0 1 0 34,-25'],
+    r: [24, 'M0,-50L0,0M0,-28Q3,-50 24,-48'],
+    s: [30, 'M29,-43C25,-50 14,-51 8,-48C1,-45 1,-33 9,-29L21,-23C30,-18 31,-7 24,-2C17,2 5,1 1,-7'],
+    t: [28, 'M10,-72L10,-10Q10,0 20,0Q26,0 28,-4M0,-50L24,-50'],
+    u: [32, 'M0,-50L0,-18Q0,0 16,0Q32,0 32,-18M32,-50L32,0'],
+    v: [32, 'M0,-50L16,0L32,-50'],
+    w: [48, 'M0,-50L12,0L24,-40L36,0L48,-50'],
+    x: [30, 'M0,-50L30,0M30,-50L0,0'],
+    y: [33, 'M0,-50L17,-2M33,-50L13,28Q9,38 1,37'],
+    z: [32, 'M2,-50L30,-50L0,0L32,0'],
+    'ß': [36, 'M0,0L0,-74Q0,-92 17,-92Q32,-92 32,-76Q32,-60 16,-56Q36,-52 36,-26Q36,0 14,0L10,0'],
+    A: [46, 'M0,0L23,-92L46,0M8,-30L38,-30'],
+    B: [44, 'M0,0L0,-92L22,-92Q40,-92 40,-70Q40,-48 20,-48L0,-48M20,-48L24,-48Q44,-48 44,-24Q44,0 22,0L0,0'],
+    C: [50, 'M47.8,-78.5A28,46 0 1 0 47.8,-13.5'],
+    D: [46, 'M0,0L0,-92L16,-92Q46,-92 46,-46Q46,0 16,0L0,0'],
+    E: [38, 'M38,-92L0,-92L0,0L38,0M0,-47L32,-47'],
+    F: [38, 'M38,-92L0,-92L0,0M0,-47L32,-47'],
+    G: [56, 'M47.8,-78.5A28,46 0 1 0 55.6,-38L32,-38'],
+    H: [42, 'M0,0L0,-92M42,0L42,-92M0,-47L42,-47'],
+    I: [6, 'M3,0L3,-92'],
+    J: [30, 'M30,-92L30,-22Q30,0 15,0Q2,0 0,-14'],
+    K: [42, 'M0,0L0,-92M40,-92L2,-40M14,-55L42,0'],
+    L: [34, 'M0,-92L0,0L34,0'],
+    M: [54, 'M0,0L2,-92L27,-30L52,-92L54,0'],
+    N: [42, 'M0,0L0,-92L42,0L42,-92'],
+    O: [60, 'M60,-46A30,46 0 1 0 0,-46A30,46 0 1 0 60,-46'],
+    P: [42, 'M0,0L0,-92L22,-92Q42,-92 42,-69Q42,-46 22,-46L0,-46'],
+    Q: [60, 'M60,-46A30,46 0 1 0 0,-46A30,46 0 1 0 60,-46M36,-20L58,6'],
+    R: [44, 'M0,0L0,-92L22,-92Q42,-92 42,-69Q42,-46 22,-46L0,-46M20,-46L44,0'],
+    S: [46, 'M44,-80C38,-92 22,-94 12,-90C1,-86 0,-68 10,-60C18,-54 32,-50 38,-44C48,-36 48,-12 36,-4C24,4 6,2 0,-12'],
+    T: [46, 'M0,-92L46,-92M23,-92L23,0'],
+    U: [44, 'M0,-92L0,-30Q0,0 22,0Q44,0 44,-30L44,-92'],
+    V: [46, 'M0,-92L23,0L46,-92'],
+    W: [64, 'M0,-92L15,0L32,-70L49,0L64,-92'],
+    X: [44, 'M0,-92L44,0M44,-92L0,0'],
+    Y: [44, 'M0,-92L22,-46L44,-92M22,-46L22,0'],
+    Z: [44, 'M2,-92L42,-92L0,0L44,0'],
+    0: [44, 'M44,-46A22,46 0 1 0 0,-46A22,46 0 1 0 44,-46'],
+    1: [30, 'M6,-70L26,-92L26,0'],
+    2: [42, 'M2,-72Q4,-92 22,-92Q40,-92 40,-72Q40,-56 26,-42L0,0L42,0'],
+    3: [40, 'M2,-84Q10,-92 20,-92Q38,-92 38,-71Q38,-50 18,-50Q40,-50 40,-25Q40,0 20,0Q6,0 0,-10'],
+    4: [44, 'M32,0L32,-92L0,-28L44,-28'],
+    5: [40, 'M38,-92L6,-92L2,-52Q10,-58 20,-58Q40,-58 40,-29Q40,0 20,0Q6,0 0,-10'],
+    6: [42, 'M34,-88Q28,-92 22,-92Q2,-92 1,-50L1,-30Q1,0 21,0Q41,0 41,-28Q41,-56 21,-56Q5,-56 1,-40'],
+    7: [40, 'M0,-92L40,-92L14,0M10,-46L34,-46'],
+    8: [40, 'M36,-70A16,22 0 1 0 4,-70A16,22 0 1 0 36,-70M40,-24A20,24 0 1 0 0,-24A20,24 0 1 0 40,-24'],
+    9: [42, 'M41,-62A20,30 0 1 0 1,-62A20,30 0 1 0 41,-62L41,-30Q40,0 18,0Q8,0 3,-6'],
+    '.': [4, 'M2,-1L2,-0.5'],
+    ',': [6, 'M4,-1Q4,8 -1,13'],
+    ':': [4, 'M2,-44L2,-43.5M2,-1L2,-0.5'],
+    ';': [6, 'M4,-44L4,-43.5M4,-1Q4,8 -1,13'],
+    '!': [6, 'M3,-92L3,-24M3,-1L3,-0.5'],
+    '?': [36, 'M2,-74Q4,-92 20,-92Q36,-92 36,-74Q36,-60 22,-52Q18,-48 18,-36L18,-26M18,-1L18,-0.5'],
+    '-': [22, 'M0,-27L22,-27'],
+    '(': [16, 'M16,-96Q-4,-45 16,6'],
+    ')': [16, 'M0,-96Q20,-45 0,6'],
+    '"': [16, 'M4,-92L2,-76M14,-92L12,-76'],
+    "'": [5, 'M3,-92L2,-76'],
+    '/': [30, 'M30,-96L0,6'],
+    '+': [36, 'M0,-30L36,-30M18,-48L18,-12'],
+    '=': [34, 'M0,-38L34,-38M0,-20L34,-20'],
+    '%': [46, 'M40,-92L4,0M18,-76A8,12 0 1 0 2,-76A8,12 0 1 0 18,-76M44,-16A8,12 0 1 0 28,-16A8,12 0 1 0 44,-16'],
+    '→': [50, 'M0,-28L50,-28M38,-40L50,-28L38,-16'],
+  };
+  // Umlaute: Grundbuchstabe mit zwei Punkten
+  for (const [u, b, y] of [['ä', 'a', -68], ['ö', 'o', -68], ['ü', 'u', -68], ['Ä', 'A', -106], ['Ö', 'O', -106], ['Ü', 'U', -106]]) {
+    const [w, d] = GUIDE[b], c = w / 2;
+    GUIDE[u] = [w, d + 'M' + (c - 8) + ',' + y + 'L' + (c - 8) + ',' + (y + 0.5) + 'M' + (c + 8) + ',' + y + 'L' + (c + 8) + ',' + (y + 0.5)];
+  }
+  const GUIDE_XH = 50; // Mittellinie in Vorlage-Einheiten
+  const guidePaths = new Map();
+  // Vorlage ins Schreibfeld malen (W×H Pixel), mittig, hellgrau, etwas dicker als die Tinte
+  function drawGuide(g, ch, W, H) {
+    const gl = GUIDE[ch];
+    if (!gl || typeof Path2D === 'undefined') return;
+    if (!guidePaths.has(ch)) guidePaths.set(ch, new Path2D(gl[1]));
+    const k = (G.base - G.xh) * H / GUIDE_XH;
+    g.save();
+    g.translate(W / 2 - gl[0] / 2 * k, G.base * H);
+    g.scale(k, k);
+    g.setLineDash([]);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    g.strokeStyle = '#C3C9D2';
+    g.lineWidth = INK_U * U * H * 1.35 / k;
+    g.stroke(guidePaths.get(ch));
+    g.restore();
+  }
+
   // =====================================================================
   // Speicher
   // =====================================================================
@@ -52,7 +159,7 @@
     return cache.get(ch);
   }
 
-  const OPT_DEF = { paper: 'kariert', size: 'mittel', pen: 'schwarz', accent: 'blau', marker: 'gelb', mess: 'normal', width: 'normal', gap: 'normal', seed: 7 };
+  const OPT_DEF = { guide: true, paper: 'kariert', size: 'mittel', pen: 'schwarz', accent: 'blau', marker: 'gelb', mess: 'normal', width: 'normal', gap: 'normal', seed: 7 };
   function loadOpts() { let o = null; try { o = JSON.parse(localStorage.getItem(OKEY) || 'null'); } catch (e) { o = null; } return Object.assign({}, OPT_DEF, o || {}); }
   function saveOpts(o) { try { localStorage.setItem(OKEY, JSON.stringify(o)); } catch (e) { /* egal */ } }
   const loadText = () => { try { return localStorage.getItem(TKEY) || ''; } catch (e) { return ''; } };
@@ -109,7 +216,7 @@
     if (pts.length > 1) { const e = pts[pts.length - 1]; g.lineTo(e[0] * sx, e[1] * sy); }
     g.stroke();
   }
-  function makeBox(initial, onChange) {
+  function makeBox(initial, onChange, guide) {
     const box = { strokes: initial.map((s) => s.slice()), cur: null };
     const cv = el('canvas', { class: 'hw-cv', 'aria-label': 'Schreibfeld' });
     let raf = 0;
@@ -128,6 +235,8 @@
       line(G.base, '#7F9BC4', false, 1.6);
       line(G.desc, '#D5DBE5', false, 1);
       g.setLineDash([]);
+      const gch = guide && guide();
+      if (gch) drawGuide(g, gch, W, H);
       g.lineCap = 'round'; g.lineJoin = 'round';
       g.strokeStyle = '#1E1B1B';
       g.lineWidth = INK_U * U * H;
@@ -199,7 +308,16 @@
       saveFont();
       updateUi();
     };
-    const boxes = [0, 1, 2].map((k) => makeBox(existing[k] || [], (b, what) => { if (what === 'add') undoStack.push(b); store(); }));
+    let showGuide = loadOpts().guide !== false;
+    const guideCh = () => showGuide ? ch : null;
+    const boxes = [0, 1, 2].map((k) => makeBox(existing[k] || [], (b, what) => { if (what === 'add') undoStack.push(b); store(); }, guideCh));
+    const tip = el('span', { class: 'small muted' });
+    const guideBtn = el('button', { class: 'link-sm hw-guide-btn', type: 'button', onclick: () => {
+      showGuide = !showGuide;
+      const o = loadOpts(); o.guide = showGuide; saveOpts(o);
+      boxes.forEach((b) => b.redraw());
+      updateUi();
+    } });
     const filled = () => boxes.filter((b) => b.strokes.length).length;
     const nextBtn = el('button', { class: 'btn primary hw-next', type: 'button', onclick: () => go(i + 1) });
     const undoBtn = el('button', { class: 'btn ghost', type: 'button', onclick: () => {
@@ -216,6 +334,8 @@
       if (bar) bar.style.width = Math.round(100 * doneCount() / CHARS.length) + '%';
       nextBtn.textContent = i === CHARS.length - 1 ? (n ? 'Fertig' : 'Überspringen und fertig') : n ? 'Weiter' : 'Überspringen';
       undoBtn.disabled = !boxes.some((b) => b.strokes.length);
+      guideBtn.textContent = showGuide ? 'Graue Vorlage ausblenden' : 'Graue Vorlage zeigen';
+      tip.textContent = showGuide && GUIDE[ch] ? 'Schreib über das graue Zeichen, dann stimmt die Größe.' : 'Auf der dicken Linie stehen, Kleinbuchstaben bis zur gestrichelten Linie.';
       note.textContent = n >= SAMPLES ? 'Super – 3 Varianten machen die Schrift natürlich.' : n ? 'Noch ' + (SAMPLES - n) + '× – dann sieht es weniger gleich aus.' : (HINTS[ch] || 'Schreib das Zeichen in jedes Feld – so, wie du es immer schreibst.');
     }
     function go(j) {
@@ -228,11 +348,12 @@
       el('section', { class: 'card hw-learn' },
         el('div', { class: 'hw-prompt' },
           el('span', { class: 'hw-ref', text: ch }),
-          el('span', { class: 'hw-prompt-t' }, el('b', { text: 'Schreib: ' + charLabel(ch) }), el('span', { class: 'small muted', text: 'Auf der dicken Linie stehen, Kleinbuchstaben bis zur gestrichelten Linie.' }))),
+          el('span', { class: 'hw-prompt-t' }, el('b', { text: 'Schreib: ' + charLabel(ch) }), tip)),
         el('div', { class: 'hw-boxes' }, boxes.map((b) => b.node)),
         note,
         el('div', { class: 'row-btns hw-btns' }, el('button', { class: 'btn ghost', type: 'button', disabled: i === 0, onclick: () => go(i - 1) }, 'Zurück'), undoBtn, nextBtn)),
       el('div', { class: 'hw-links' },
+        guideBtn,
         el('a', { class: 'link-sm', href: '#/schrift/zeichen' }, 'Alle Zeichen ansehen'),
         el('a', { class: 'link-sm', href: '#/schrift' }, 'Später weitermachen')));
     updateUi();
@@ -1553,7 +1674,7 @@
       layout: (text, o) => layout(text, Object.assign({}, OPT_DEF, o || {})),
       setFont: (g) => { FONT = { v: 1, g }; cache.clear(); saveFont(); },
       font: () => loadFont(),
-      toSample, sampleToBox, parseInline, cleanOcr,
+      toSample, sampleToBox, parseInline, cleanOcr, GUIDE, drawGuide, G,
       goodnotes: async (text, o) => { const L = layout(text, Object.assign({}, OPT_DEF, o || {})); const thumb = await thumbnail(L.pages[0], L); return X.toGoodnotes(docOf(L, titleOf(text)), thumb); },
       pdf: async (text, o) => { const L = layout(text, Object.assign({}, OPT_DEF, o || {})); return X.toPdf(docOf(L, titleOf(text))); },
       parseTable, findTables: (cv) => findTables(cv).tables.map((T) => ({ rows: T.rows.length - 1, cols: T.cols.length - 1, top: T.top })),
