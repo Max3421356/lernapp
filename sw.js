@@ -1,7 +1,7 @@
 /* Lernapp – Offline-Speicher. App-Dateien aus dem Speicher, Inhalte zuerst aus dem Netz (damit Neues ankommt). */
-const CACHE = 'lernapp-202612071818';
+const CACHE = 'lernapp-202612081923';
 const MEDIA = 'lernapp-media';
-const SHELL = ['./', 'index.html', 'app.css', 'engine.js', 'checker.js', 'ui.js', 'crypto.js', 'textcheck.js', 'handexport.js', 'hand.js', 'app.js', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'app.css', 'engine.js', 'checker.js', 'ui.js', 'crypto.js', 'textcheck.js', 'mathcheck.js', 'handexport.js', 'hand.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-32.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

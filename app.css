@@ -938,3 +938,11 @@ html.dark .hw-bl-row.sel { background: #17284A; }
 html.dark .acc-key { background: var(--field); border-color: #3A4658; }
 html.dark .acc-key:active { background: #17284A; }
 html.wide .ex .fig:not(.small) svg { max-height: calc(var(--vh, 1vh) * 66); }
+/* Mathe: Eingabe, Tastenleiste, Lösungsweg */
+.math-input { font: 600 19px ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .3px; }
+.math-bar .acc-key { font-size: 18px; }
+.math-help { margin: 2px 0 6px; }
+.math-steps { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.65); border: 1px solid rgba(0,0,0,.08); }
+.math-steps .small { display: block; margin-bottom: 3px; }
+.math-step { font: 500 15.5px ui-monospace, "Cascadia Mono", Consolas, monospace; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+html.dark .math-steps { background: rgba(0,0,0,.25); border-color: rgba(255,255,255,.1); }

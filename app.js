@@ -551,7 +551,7 @@
       row('list', 'Themen-Übersicht', '#/f/' + s.id + '/themen', '#4F5BD5'),
       s.checklist ? row('check', 'Checkliste zur Klassenarbeit', '#/f/' + s.id + '/checkliste', '#2E9D4F') : null,
       s.gallery ? row('image', s.galleryName || 'Alle Bilder', '#/f/' + s.id + '/bilder', '#0E9F8E') : null,
-      s.paragraphs ? row('law', 'Wichtige Paragrafen', '#/f/' + s.id + '/paragrafen', '#9C5B2E') : null,
+      s.paragraphs ? row(s.paragraphsIcon || 'law', s.paragraphsName || 'Wichtige Paragrafen', '#/f/' + s.id + '/paragrafen', s.paragraphsColor || '#9C5B2E') : null,
       playlistOf(s).length ? row('play', 'Alle Videos', '#/f/' + s.id + '/videos', '#DD4238') : null,
       s.wordbank ? row('book', s.wordbankName || 'Linking words', '#/f/' + s.id + '/woerter', '#0E9F8E') : null,
       (s.exams || []).length ? row('exam', 'Probeklausur', '#/f/' + s.id + '/klausur', 'var(--navy)') : null,
@@ -1233,6 +1233,26 @@
     }
     return bar;
   }
+  // Mathe: Tasten unter dem Eingabefeld (die Tastatur bleibt offen)
+  function mathBar(input) {
+    const bar = el('div', { class: 'accent-bar math-bar', role: 'group', 'aria-label': 'Mathe-Zeichen' });
+    for (const ch of ['x', '²', '³', '(', ')', '-', ',', '/', '√', '|', ';']) {
+      const b = el('button', { type: 'button', class: 'acc-key', text: ch === '-' ? '−' : ch, 'aria-label': ch });
+      b.addEventListener('pointerdown', (e) => e.preventDefault());
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => {
+        if (input.disabled || input.readOnly) return;
+        const s = input.selectionStart == null ? input.value.length : input.selectionStart;
+        const e2 = input.selectionEnd == null ? s : input.selectionEnd;
+        input.value = input.value.slice(0, s) + ch + input.value.slice(e2);
+        input.focus();
+        try { input.setSelectionRange(s + ch.length, s + ch.length); } catch (err) { /* manche Felder */ }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      bar.appendChild(b);
+    }
+    return bar;
+  }
   function lev(a, b) {
     if (Math.abs(a.length - b.length) > 2) return 3;
     let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
@@ -1250,6 +1270,7 @@
     return el('p', { class: 'gap-text', lang: lang || 'en' }, a, gapNode, b || '');
   }
   function viewLuecke(ex, done) {
+    if (ex.math) return viewMathe(ex, done);
     let attempts = 0, outcome = null;
     const mids = [];
     const lang = langOf(ex), de = lang === 'de', es = lang === 'es';
@@ -1308,6 +1329,62 @@
       el('section', { class: 'card gap-card' }, gapSentence(ex.text, gap, lang)), input, es ? accentBar(input) : null, fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
     return wrap;
   }
+  // ---------- Mathe: Zahl, Lösungsmenge, Punkt oder Term eintippen – wird nachgerechnet ----------
+  function viewMathe(ex, done) {
+    let attempts = 0, outcome = null;
+    const mids = [];
+    const wrap = el('div', { class: 'ex ex-luecke ex-mathe' });
+    const gap = el('span', { class: 'gap' }, '…');
+    const input = el('input', { type: 'text', class: 'v-input gap-input math-input', placeholder: MathCheck.PH[ex.math] || 'Ergebnis eintippen', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'done', inputmode: ex.math === 'zahl' ? 'decimal' : 'text', lang: 'de' });
+    input.addEventListener('input', () => { gap.textContent = input.value.trim() || '…'; });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!outcome) check(); } });
+    const fbSlot = el('div');
+    const btnCheck = el('button', { class: 'btn primary', onclick: () => check() }, 'Prüfen');
+    const btnNext = el('button', { class: 'btn primary', style: { display: 'none' }, onclick: () => done(outcome, mids) }, 'Weiter');
+    const steps = ex.steps || [];
+    function check() {
+      if (!input.value.trim()) { toast('Bitte zuerst etwas eintippen.'); return; }
+      const r = MathCheck.judgeAll(ex, input.value);
+      if (r === 'invalid') { toast(MathCheck.HELP[ex.math] || 'Das kann ich nicht lesen.'); return; }
+      attempts++;
+      const known = r === 'ok' ? null : MathCheck.knownWrong(ex, input.value);
+      const kmid = known && known.mid ? [known.mid] : [];
+      fbSlot.innerHTML = '';
+      if (r === 'ok') {
+        outcome = attempts === 1 ? 'first' : 'fast';
+        gap.classList.add('ok');
+        fbSlot.appendChild(feedbackBox({ status: 'richtig', title: 'Richtig', msgs: [ex.answers[0]].concat(ex.explain ? [ex.explain] : []), steps }));
+      } else if (r === 'form' && attempts < 2) {
+        fbSlot.appendChild(feedbackBox({ status: 'fast', title: 'Richtig gerechnet – aber in der falschen Form', msgs: ['Gefragt ist die ' + (MathCheck.FORM_NAME[ex.form] || 'andere Form') + '. Schreib es nochmal so auf.'] }));
+        input.select();
+        return;
+      } else if (r === 'form') {
+        outcome = 'fast';
+        gap.classList.add('ok');
+        fbSlot.appendChild(feedbackBox({ status: 'fast', title: 'Richtig gerechnet, Form nicht ganz', msgs: ['In der verlangten Form: ' + ex.answers[0]].concat(ex.explain ? [ex.explain] : []), steps }));
+      } else {
+        if (kmid.length) { mids.push(kmid[0]); recordMistakes(kmid, ex.id); }
+        if (attempts < 2) {
+          fbSlot.appendChild(feedbackBox({ status: 'falsch', title: 'Noch nicht richtig', msgs: [known && known.why ? known.why : (ex.hint || 'Rechne noch einmal nach.')], mids: kmid }));
+          input.select();
+          return;
+        }
+        outcome = 'wrong';
+        gap.textContent = ex.answers[0];
+        gap.classList.add('shown');
+        fbSlot.appendChild(feedbackBox({ status: 'falsch', title: 'Leider falsch', msgs: ['Richtig: ' + ex.answers[0]].concat(known && known.why ? [known.why] : []).concat(ex.explain ? [ex.explain] : []), mids: kmid, steps }));
+      }
+      input.disabled = true;
+      btnCheck.style.display = 'none';
+      btnNext.style.display = '';
+      fbSlot.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    put(wrap, el('div', { class: 'eyebrow ex-kind', text: ex.cas ? 'Rechne (CAS erlaubt) und tippe ein' : 'Rechne und tippe ein' }), el('p', { class: 'prompt', text: ex.prompt }),
+      ex.img ? figure(ex.img, { hl: ex.hl }) : null,
+      el('section', { class: 'card gap-card' }, gapSentence(ex.text, gap, 'de')), input, mathBar(input),
+      el('p', { class: 'small muted math-help', text: MathCheck.HELP[ex.math] || '' }), fbSlot, el('div', { class: 'row-btns' }, btnCheck, btnNext));
+    return wrap;
+  }
   // ---------- selbst schreiben: automatische Prüfpunkte, dann ein Mustertext ----------
   function checklistEl(res) {
     return el('ul', { class: 'checklist' }, res.map((r) => el('li', { class: r.ok ? 'ok' : 'bad' }, el('span', { class: 'ck' }, icon(r.ok ? 'check' : 'close')),
@@ -1361,6 +1438,7 @@
     const cls = r.status === 'richtig' ? 'ok' : r.status === 'fast' ? 'warn' : 'bad';
     const fb = el('div', { class: 'feedback ' + cls, role: 'status' }, el('b', { class: 'fb-title' }, fbIcon(cls), r.title || (cls === 'ok' ? 'Richtig' : 'Noch nicht richtig')));
     for (const m of r.msgs || []) fb.appendChild(el('p', { text: m }));
+    if (r.steps && r.steps.length) fb.appendChild(el('div', { class: 'math-steps' }, el('span', { class: 'small muted', text: 'Lösungsweg' }), r.steps.map((s) => el('div', { class: 'math-step', text: s }))));
     const mm = (r.mids || []).map(mistakeById).filter(Boolean)[0];
     if (mm) fb.appendChild(mistakeCard(mm, P.mistakes[mm.id] && P.mistakes[mm.id].n));
     return fb;
@@ -1916,7 +1994,7 @@
   // ---------- Wichtige Paragrafen (Rechtslehre): Liste mit Suche ----------
   function viewParagraphs(s) {
     let onlyTop = false;
-    const search = el('input', { class: 'pg-search', type: 'search', placeholder: 'Suche, z. B. 110', autocomplete: 'off', 'aria-label': 'Paragrafen suchen' });
+    const search = el('input', { class: 'pg-search', type: 'search', placeholder: s.paragraphsSearch || 'Suche, z. B. 110', autocomplete: 'off', 'aria-label': 'Liste durchsuchen' });
     const topBtn = el('button', { class: 'btn ghost pg-top-btn', type: 'button' }, '★ Nur wichtigste');
     const groups = (s.paragraphs || []).map((g) => {
       const rows = g.items.map((it) => {
@@ -1950,8 +2028,8 @@
     };
     search.addEventListener('input', apply);
     topBtn.addEventListener('click', () => { onlyTop = !onlyTop; topBtn.classList.toggle('on', onlyTop); apply(); });
-    screen({ title: 'Wichtige Paragrafen', sub: s.name, back: pathHash(s), color: s.color },
-      el('p', { class: 'muted', text: 'Begründe in der Klausur mit dem Paragrafen, z. B. „beschränkt geschäftsfähig (§ 106 BGB)“. ★ = kommt sehr wahrscheinlich dran. Tippe auf einen Paragrafen, um das Thema zu üben.' }),
+    screen({ title: s.paragraphsName || 'Wichtige Paragrafen', sub: s.name, back: pathHash(s), color: s.color },
+      el('p', { class: 'muted', text: s.paragraphsIntro || 'Begründe in der Klausur mit dem Paragrafen, z. B. „beschränkt geschäftsfähig (§ 106 BGB)“. ★ = kommt sehr wahrscheinlich dran. Tippe auf einen Paragrafen, um das Thema zu üben.' }),
       el('div', { class: 'pg-tools' }, search, topBtn), ...groups, empty);
     apply();
   }
@@ -2198,9 +2276,10 @@
       w.appendChild(list);
     } else if (t.type === 'luecke') {
       const gap = el('span', { class: 'gap' }, st.answers[key] || '…');
-      const inp = el('input', { type: 'text', class: 'v-input gap-input', placeholder: lang === 'de' ? 'Fachbegriff' : 'Wort', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', lang, value: st.answers[key] || '' });
+      const inp = el('input', { type: 'text', class: 'v-input gap-input' + (t.math ? ' math-input' : ''), placeholder: t.math ? (MathCheck.PH[t.math] || 'Ergebnis') : lang === 'de' ? 'Fachbegriff' : 'Wort', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', lang, value: st.answers[key] || '' });
       inp.addEventListener('input', () => { st.answers[key] = inp.value; gap.textContent = inp.value.trim() || '…'; });
-      put(w, el('section', { class: 'card gap-card' }, gapSentence(t.text, gap, lang)), inp, lang === 'es' ? accentBar(inp) : null);
+      put(w, el('section', { class: 'card gap-card' }, gapSentence(t.text, gap, lang)), inp, lang === 'es' ? accentBar(inp) : t.math ? mathBar(inp) : null,
+        t.math ? el('p', { class: 'small muted math-help', text: MathCheck.HELP[t.math] || '' }) : null);
     } else if (t.type === 'bild') {
       const fig = figure(t.img, { cls: 'tap' });
       fig.svg.addEventListener('click', (ev) => {
@@ -2248,6 +2327,11 @@
   const half = (x) => Math.round(x * 2) / 2;
   function scoreTask(t, ans) {
     if (t.type === 'wahl') { const ok = ans !== undefined && !!(t.options[ans] && t.options[ans].ok); return { p: ok ? t.points : 0, ok }; }
+    if (t.type === 'luecke' && t.math) {
+      // Mathe: richtig = volle Punkte, richtiger Wert in der falschen Form = halbe Punkte
+      const r = ans && String(ans).trim() ? MathCheck.judgeAll(t, ans) : 'invalid';
+      return { p: r === 'ok' ? t.points : r === 'form' ? half(t.points / 2) : 0, ok: r === 'ok', form: r === 'form' };
+    }
     if (t.type === 'luecke' && examLang() === 'es') {
       // Spanisch: genau richtig = volle Punkte, nur der Akzent fehlt = halbe Punkte
       const v = normEs(ans);
@@ -2348,7 +2432,7 @@
         pts += r.p;
         if (!r.ok) {
           if (t.type === 'wahl' && ans !== undefined && t.options[ans] && t.options[ans].mid) recordMistakes([t.options[ans].mid], null);
-          if (t.type === 'luecke') { const w = (t.wrong || []).find((x) => x.mid && normDe(x.t) === normDe(ans)); if (w) recordMistakes([w.mid], null); }
+          if (t.type === 'luecke') { const w = t.math ? (ans ? MathCheck.knownWrong(t, ans) : null) : (t.wrong || []).find((x) => x.mid && normDe(x.t) === normDe(ans)); if (w && w.mid) recordMistakes([w.mid], null); }
         }
         return Object.assign({ t, key, ans, choice: t.type === 'wahl' ? ans : undefined }, r);
       });
@@ -2397,6 +2481,8 @@
     if (t.type === 'luecke') {
       card.appendChild(line('Deine Antwort:', el('span', { text: (res.ans || '').trim() || '(leer)' })));
       if (!full) card.appendChild(line('Richtig:', el('span', { text: t.answers[0] })));
+      if (res.form) card.appendChild(el('p', { class: 'small muted', text: 'Richtig gerechnet, aber nicht in der verlangten Form – halbe Punkte.' }));
+      if (!full && t.steps) card.appendChild(el('div', { class: 'math-steps' }, el('span', { class: 'small muted', text: 'Lösungsweg' }), t.steps.map((s) => el('div', { class: 'math-step', text: s }))));
     } else if (t.type === 'bild') {
       const fig = figure(t.img, { small: true });
       afterLayout(fig, () => highlightParts(fig.svg, [t.target], 'ok'));
