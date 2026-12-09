@@ -510,6 +510,7 @@
       if (c === 'klausur') return viewExams(s);
       if (c === 'fehler') return viewMistakes(s);
       if (c === 'videos') return viewVideos(s);
+      if (c === 'youtube') return viewYoutube(s);
       if (c === 'woerter') return viewWordbank(s);
       if (c === 'aufsaetze') return viewEssays(s);
       if (c === 'bilder') return parts[3] !== undefined ? viewImage(s, +parts[3]) : viewGallery(s);
@@ -553,6 +554,7 @@
       s.gallery ? row('image', s.galleryName || 'Alle Bilder', '#/f/' + s.id + '/bilder', '#0E9F8E') : null,
       s.paragraphs ? row(s.paragraphsIcon || 'law', s.paragraphsName || 'Wichtige Paragrafen', '#/f/' + s.id + '/paragrafen', s.paragraphsColor || '#9C5B2E') : null,
       playlistOf(s).length ? row('play', 'Alle Videos', '#/f/' + s.id + '/videos', '#DD4238') : null,
+      s.topics.some((t) => (t.yt || []).length) ? row('play', 'Videos auf YouTube', '#/f/' + s.id + '/youtube', '#C4302B') : null,
       s.wordbank ? row('book', s.wordbankName || 'Linking words', '#/f/' + s.id + '/woerter', '#0E9F8E') : null,
       (s.exams || []).length ? row('exam', 'Probeklausur', '#/f/' + s.id + '/klausur', 'var(--navy)') : null,
       (s.essays || []).length ? row('pencil', ((s.levelNames || {}).essay || 'Probe-Text') + ' schreiben', '#/f/' + s.id + '/aufsaetze', '#8A4FD8') : null,
@@ -565,11 +567,11 @@
   }
 
   // ---------- Was ist neu: einmal pro Neuigkeit, nur für Leute, die die App schon benutzt haben ----------
-  const NEWS = { id: '2026-12-09', items: [
-    ['graph', '#5048C8', 'Mathe', 'Neues Fach: lineare, quadratische und ganzrationale Funktionen – 6 Themen, Probeklausur, Formeln auf einen Blick.'],
+  const NEWS = { id: '2026-12-09b', items: [
+    ['play', '#C4302B', 'ClassPad-Video', 'In Mathe unter „Alle Videos“: So benutzt du den ClassPad richtig – mit sechs Tricks für die Arbeit.'],
+    ['play', '#5048C8', 'Videos auf YouTube', 'Bei jedem Mathe-Thema findest du jetzt gute Erklärvideos. Alle im Menü unter „Videos auf YouTube“.'],
     ['grid', '#2E9D4F', 'Zettel zum Rechnen', 'Unter jeder Mathe-Aufgabe ist ein kleiner Zettel. Schreib mit Stift oder Finger.'],
-    ['pencil', '#2F6FDE', 'Handschrift', 'Beim Anlernen zeigt ein graues Zeichen die richtige Größe. Die Schrift ist jetzt glatter, auch stark vergrößert.'],
-    ['map', '#D24B2A', 'Spanisch', 'Unidad 3 „Mi barrio“ nach euren Bögen – mit Stadtplan, Wohnung und Probe-Texten.'],
+    ['pencil', '#2F6FDE', 'Handschrift', 'Beim Anlernen zeigt ein graues Zeichen die richtige Größe. Die Schrift ist jetzt glatter.'],
   ] };
   function openNews() {
     closeMenu();
@@ -777,7 +779,24 @@
         hasVideo(t) ? btn('play', 'Video', 'Erklärvideo' + (ventry && ventry.sec ? ' · ' + fmtDur(ventry.sec) : ''), () => playVideo(topicVideo(t)), seen.video) : null,
         btn('book', 'Erklärung', t.cards.length + ' Merkkarten + Beispiel', () => go('#/t/' + t.id + '/lernen'), seen.cards && seen.example),
         btn('pencil', 'Frei üben', 'Alle ' + t.exercises.length + ' Aufgaben', () => go('#/t/' + t.id + '/ueben'), false),
-        t.mistakes.length ? btn('alert', 'Häufige Fehler', t.mistakes.length + ' typische Fehler', () => go('#/t/' + t.id + '/fehler'), false) : null));
+        t.mistakes.length ? btn('alert', 'Häufige Fehler', t.mistakes.length + ' typische Fehler', () => go('#/t/' + t.id + '/fehler'), false) : null),
+      (t.yt || []).length ? el('h2', { text: 'Videos auf YouTube' }) : null,
+      (t.yt || []).length ? ytList(t.yt) : null);
+  }
+  // Links zu Erklärvideos auf YouTube (öffnen in einem neuen Tab bzw. in der YouTube-App)
+  function ytList(list) {
+    return el('section', { class: 'topic-list yt-list' }, list.map((v) => el('a', { class: 'topic-row yt-row', href: v.url, target: '_blank', rel: 'noopener' },
+      el('span', { class: 'yt-ic' }, icon('play')),
+      el('span', { class: 'tr-text' }, el('b', { text: (v.top ? '★ ' : '') + v.t }), el('span', { class: 'small muted', text: v.ch + ' · ' + v.len + ' Min.' })),
+      icon('chev', 'chev'))));
+  }
+  function viewYoutube(s) {
+    const tps = s.topics.filter((t) => (t.yt || []).length);
+    const n = tps.reduce((a, t) => a + t.yt.length, 0);
+    screen({ title: 'Videos auf YouTube', sub: s.name, back: pathHash(s), color: s.color },
+      el('p', { class: 'muted', text: s.ytIntro || 'Gute Erklärvideos zu jedem Thema. Sie öffnen sich auf YouTube.' }),
+      el('h2', { text: n + ' Videos' }),
+      tps.flatMap((t) => [el('div', { class: 'yt-head', style: { '--c': colorOf(t) } }, el('b', { text: t.title })), ytList(t.yt)]));
   }
 
   // ---------- Video ----------
@@ -827,7 +846,7 @@
       el('span', { class: 'tr-text' }, el('b', { text: e.title }), el('span', { class: 'small muted', text: fmtDur(e.sec) })),
       icon('play', 'chev'))));
     screen({ title: 'Alle Videos', sub: s.name, back: pathHash(s), color: s.color },
-      el('p', { class: 'muted', text: 'Zu jeder Formel ein kurzes Video: woran du sie erkennst, wie sie aufgebaut ist, ein Beispiel und ein Kurz-Check.' }),
+      el('p', { class: 'muted', text: s.videosIntro || 'Zu jeder Formel ein kurzes Video: woran du sie erkennst, wie sie aufgebaut ist, ein Beispiel und ein Kurz-Check.' }),
       el('button', { class: 'btn primary block', style: { background: s.color }, onclick: () => playVideo(first, pl) }, icon('play'),
         first === pl[0] ? 'Alle abspielen' : 'Weiter mit Video ' + (pl.indexOf(first) + 1)),
       el('h2', { text: pl.length + ' Videos' }), rows);
