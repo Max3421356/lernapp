@@ -189,6 +189,42 @@
     }
     return pts.filter((_, i) => keep[i]);
   }
+  // Glatte Striche zum Schreiben: eine weiche Kurve (zentripetaler Catmull-Rom-Spline) genau durch die gespeicherten Punkte,
+  // dazwischen so viele Zwischenpunkte, dass man auch stark vergrößert keine Ecken sieht. Die Form bleibt gleich – die Kurve
+  // geht durch jeden Originalpunkt. Einheit: Buchstabenhöhe.
+  const SMOOTH_TOL = 0.0006;
+  function densify(pts) {
+    const n = pts.length;
+    if (n < 3) return pts.slice();
+    const out = [pts[0]];
+    const P = (i) => (i < 0 ? [2 * pts[0][0] - pts[1][0], 2 * pts[0][1] - pts[1][1]]
+      : i >= n ? [2 * pts[n - 1][0] - pts[n - 2][0], 2 * pts[n - 1][1] - pts[n - 2][1]] : pts[i]);
+    const dd = (a, b) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])); // |b − a| ^ 0,5
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = P(i - 1), p1 = pts[i], p2 = pts[i + 1], p3 = P(i + 2);
+      const d1 = dd(p0, p1), d2 = dd(p1, p2), d3 = dd(p2, p3);
+      if (d2 < 1e-9) continue;
+      // Bezier-Kontrollpunkte des Segments p1 → p2
+      const c1 = d1 < 1e-9 ? p1 : [0, 1].map((k) => (d1 * d1 * p2[k] - d2 * d2 * p0[k] + (2 * d1 * d1 + 3 * d1 * d2 + d2 * d2) * p1[k]) / (3 * d1 * (d1 + d2)));
+      const c2 = d3 < 1e-9 ? p2 : [0, 1].map((k) => (d3 * d3 * p1[k] - d2 * d2 * p3[k] + (2 * d3 * d3 + 3 * d3 * d2 + d2 * d2) * p2[k]) / (3 * d3 * (d3 + d2)));
+      // wie weit die Kurve von der geraden Linie abweicht -> Anzahl Zwischenpunkte
+      const dx = p2[0] - p1[0], dy = p2[1] - p1[1], L = Math.hypot(dx, dy);
+      const off = (c) => Math.abs((c[0] - p1[0]) * dy - (c[1] - p1[1]) * dx) / L;
+      const steps = Math.max(1, Math.min(16, Math.ceil(Math.sqrt(Math.max(off(c1), off(c2)) / SMOOTH_TOL))));
+      for (let k = 1; k <= steps; k++) {
+        const t = k / steps, u = 1 - t;
+        const a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+        out.push(k === steps ? p2 : [a * p1[0] + b * c1[0] + c * c2[0] + d * p2[0], a * p1[1] + b * c1[1] + c * c2[1] + d * p2[1]]);
+      }
+    }
+    return out;
+  }
+  const smoothed = new WeakMap();
+  function smoothGlyph(g) {
+    let r = smoothed.get(g);
+    if (!r) { r = { w: g.w, s: g.s.map(densify) }; smoothed.set(g, r); }
+    return r;
+  }
   const q100 = (v) => Math.round(v * 100);
   function toSample(strokes) {
     const S = strokes.map((st) => simplify(st.map(([fx, fy]) => [fx / U, (fy - G.base) / U]), 0.008));
@@ -470,9 +506,9 @@
   }
   function variantsFor(ch) {
     let v = samplesOf(ch);
-    if (v.length) return v;
-    if (SAME[ch]) { v = samplesOf(SAME[ch]); if (v.length) return v; }
-    if (UML[ch]) { v = samplesOf(UML[ch]); if (v.length) return v.map(withDots); }
+    if (v.length) return v.map(smoothGlyph);
+    if (SAME[ch]) { v = samplesOf(SAME[ch]); if (v.length) return v.map(smoothGlyph); }
+    if (UML[ch]) { v = samplesOf(UML[ch]); if (v.length) return v.map(smoothGlyph).map(withDots); }
     return null;
   }
   function prepText(t) {
@@ -1674,7 +1710,7 @@
       layout: (text, o) => layout(text, Object.assign({}, OPT_DEF, o || {})),
       setFont: (g) => { FONT = { v: 1, g }; cache.clear(); saveFont(); },
       font: () => loadFont(),
-      toSample, sampleToBox, parseInline, cleanOcr, GUIDE, drawGuide, G,
+      toSample, sampleToBox, parseInline, cleanOcr, GUIDE, drawGuide, G, densify,
       goodnotes: async (text, o) => { const L = layout(text, Object.assign({}, OPT_DEF, o || {})); const thumb = await thumbnail(L.pages[0], L); return X.toGoodnotes(docOf(L, titleOf(text)), thumb); },
       pdf: async (text, o) => { const L = layout(text, Object.assign({}, OPT_DEF, o || {})); return X.toPdf(docOf(L, titleOf(text))); },
       parseTable, findTables: (cv) => findTables(cv).tables.map((T) => ({ rows: T.rows.length - 1, cols: T.cols.length - 1, top: T.top })),

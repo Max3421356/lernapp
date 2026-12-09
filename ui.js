@@ -48,6 +48,7 @@
     cards: '<rect x="3" y="6" width="14" height="12" rx="2" /><path d="M7 3h12a2 2 0 0 1 2 2v10" />',
     steps: '<path d="M4 18h5v-5h5V8h6" />',
     pencil: '<path d="M4 20l4-1 11-11-3-3L5 16z" />',
+    undo: '<path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />',
     flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z" />',
     clock: '<circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" />',
     star: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9 6.8 19.6l1-5.8L3.5 9.7l5.9-.9z" />',

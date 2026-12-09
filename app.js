@@ -60,7 +60,7 @@
   const addDays = (s, n) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() + n); return iso(d); };
   const STATS0 = () => ({ answered: 0, correct: 0, fixed: 0, combo: 0, bestCombo: 0, examsDone: 0, bestExamPct: 0 });
   const defaults = () => ({ items: {}, mistakes: {}, seen: {}, exams: {}, settings: { goal: 10 }, subjects: null, cur: null,
-    daily: {}, goalDays: {}, stats: STATS0(), medals: {}, best: 0, vseen: {}, levels: {}, essays: {} });
+    daily: {}, goalDays: {}, stats: STATS0(), medals: {}, best: 0, vseen: {}, levels: {}, essays: {}, news: null });
   let P = loadP();
   function loadP() {
     try {
@@ -564,6 +564,28 @@
     requestAnimationFrame(() => menuEl && menuEl.classList.add('show'));
   }
 
+  // ---------- Was ist neu: einmal pro Neuigkeit, nur für Leute, die die App schon benutzt haben ----------
+  const NEWS = { id: '2026-12-09', items: [
+    ['graph', '#5048C8', 'Mathe', 'Neues Fach: lineare, quadratische und ganzrationale Funktionen – 6 Themen, Probeklausur, Formeln auf einen Blick.'],
+    ['grid', '#2E9D4F', 'Zettel zum Rechnen', 'Unter jeder Mathe-Aufgabe ist ein kleiner Zettel. Schreib mit Stift oder Finger.'],
+    ['pencil', '#2F6FDE', 'Handschrift', 'Beim Anlernen zeigt ein graues Zeichen die richtige Größe. Die Schrift ist jetzt glatter, auch stark vergrößert.'],
+    ['map', '#D24B2A', 'Spanisch', 'Unidad 3 „Mi barrio“ nach euren Bögen – mit Stadtplan, Wohnung und Probe-Texten.'],
+  ] };
+  function openNews() {
+    closeMenu();
+    const close = () => { P.news = NEWS.id; saveP(); closeMenu(); };
+    const sheet = el('div', { class: 'menu-sheet news-sheet', role: 'dialog', 'aria-label': 'Was ist neu' },
+      el('div', { class: 'menu-grab' }),
+      el('h2', { class: 'news-title', text: 'Was ist neu' }),
+      NEWS.items.map(([ic, c, title, text]) => el('div', { class: 'news-row' },
+        el('span', { class: 'mi', style: { '--c': c } }, icon(ic)),
+        el('span', { class: 'news-t' }, el('b', { text: title }), el('span', { class: 'small muted', text: text })))),
+      el('button', { class: 'btn primary block news-ok', onclick: close }, 'Alles klar'));
+    menuEl = el('div', { class: 'menu-ov', onclick: (e) => { if (e.target === menuEl) close(); } }, sheet);
+    document.body.appendChild(menuEl);
+    requestAnimationFrame(() => menuEl && menuEl.classList.add('show'));
+  }
+
   // =====================================================================
   // Startseite: die Fächer, darunter Streak und Tagesziel
   // =====================================================================
@@ -614,6 +636,7 @@
         el('span', { class: 'mi', style: { '--c': '#2F6FDE' } }, icon('pencil')),
         el('span', { class: 'tool-t' }, el('b', { text: 'Handschrift' }), el('span', { class: 'small muted', text: 'Text in deiner Schrift – auch für GoodNotes' })),
         icon('chev', 'chev')) : null);
+    if (P.news !== NEWS.id && !menuEl) openNews();
   }
 
   // =====================================================================
@@ -1088,6 +1111,9 @@
     // Aufgaben mit Tabelle dürfen auf breiten Bildschirmen breiter sein (zwei Spalten)
     if (view.classList && view.classList.contains('split')) app.classList.add('roomy');
     main.appendChild(view);
+    // Mathe: ein Zettel zum Rechnen unter jeder Aufgabe
+    const subj = subjOfEx(ex);
+    if (subj && subj.id === 'mathe' && window.Zettel) main.appendChild(window.Zettel.make());
   }
   function firstTryScore(s) {
     const firstTry = new Map();
@@ -2363,7 +2389,8 @@
       const key = 't' + i;
       main.appendChild(el('section', { class: 'card task' },
         el('div', { class: 'task-head' }, el('span', { class: 'cell-chip', text: 'Aufgabe ' + (i + 1) }), el('span', { class: 'small muted', text: t.points + ' P' })),
-        el('p', { text: t.prompt }), examWidget(t, st, key)));
+        el('p', { text: t.prompt }), examWidget(t, st, key),
+        k._subject === 'mathe' && window.Zettel ? window.Zettel.make({ inline: true }) : null));
     });
     main.appendChild(el('button', { class: 'btn primary block', onclick: () => { if (confirm('Klausur jetzt abgeben?')) submitExam(); } }, 'Abgeben'));
     startExamTimer(timer);
@@ -2556,6 +2583,7 @@
   function viewSettings() {
     screen({ title: 'Einstellungen', back: lastRest },
       el('a', { class: 'link-row card', href: '#/faecher' }, icon('grid'), el('span', { text: 'Fächer wählen' }), icon('chev', 'chev')),
+      el('button', { class: 'link-row card news-link', type: 'button', onclick: openNews }, icon('star'), el('span', { text: 'Was ist neu' }), icon('chev', 'chev')),
       el('section', { class: 'card' }, el('b', { text: 'Größe' }),
         el('p', { class: 'small muted', text: 'Auf iPad und PC ist die App schon größer. Hier kannst du sie noch größer oder kleiner machen.' }),
         el('div', { class: 'seg size-seg' }, SIZE_STEPS.map(([id, label]) => el('button', {
@@ -2615,6 +2643,7 @@
     indexCourse();
     // Medaillen, die durch frühere Fortschritte schon verdient sind, still nachtragen
     for (const m of MEDALS) if (!P.medals[m.id] && m.test()) P.medals[m.id] = today();
+    if (!P.news && !Object.keys(P.items).length && !Object.keys(P.levels).length) P.news = NEWS.id;
     saveP();
     // für die automatischen Tests: Level-Weg und erzeugte Auswahl-Aufgaben prüfen
     window.LernappDebug = {

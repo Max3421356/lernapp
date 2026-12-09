@@ -947,3 +947,33 @@ html.wide .ex .fig:not(.small) svg { max-height: calc(var(--vh, 1vh) * 66); }
 .math-steps .small { display: block; margin-bottom: 3px; }
 .math-step { font: 500 15.5px ui-monospace, "Cascadia Mono", Consolas, monospace; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 html.dark .math-steps { background: rgba(0,0,0,.25); border-color: rgba(255,255,255,.1); }
+
+/* Zettel zum Rechnen (Mathe) */
+.zettel { margin-top: 12px; }
+.zettel.card { padding: 10px 12px 12px; }
+.zettel.inline { margin-top: 14px; }
+.zt-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.zt-head .ic { width: 18px; height: 18px; color: var(--accent, var(--blue)); }
+.zt-head b { font-size: 15px; }
+.zt-gap { flex: 1; }
+.zt-btn.btn.small-btn { min-height: 34px; padding: 0 10px; font-size: 13px; }
+.zt-btn:disabled { opacity: .45; }
+.zt-undo.btn.small-btn { width: 38px; padding: 0; display: inline-grid; place-items: center; }
+.zt-undo .ic { width: 18px; height: 18px; color: inherit; }
+.zt-wrap { height: 180px; border-radius: 12px; overflow: hidden; border: 2px solid #D5DBE5; background: #fff; transition: height .2s; }
+.zettel.big .zt-wrap { height: 440px; }
+.zt-cv { width: 100%; height: 100%; display: block; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: crosshair; }
+html.dark .zt-wrap { border-color: #3A4656; }
+.zt-head { flex-wrap: nowrap; }
+@media (max-width: 520px) { .zettel.inline .zt-hint { display: none; } }
+@media (max-width: 400px) { .zt-hint { display: none; } }
+
+/* Was ist neu */
+.news-sheet { padding-left: 16px; padding-right: 16px; }
+.news-title { margin: 6px 4px 12px; font-size: 22px; }
+.news-row { display: flex; align-items: flex-start; gap: 14px; padding: 10px 4px; }
+.news-t { display: flex; flex-direction: column; gap: 3px; flex: 1; }
+.news-t b { font-size: 16px; }
+.news-t .small { font-size: 14px; line-height: 1.4; }
+.news-ok { margin-top: 12px; }
+button.link-row { width: 100%; border: 0; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
