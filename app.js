@@ -46,6 +46,7 @@
   // Level-Weg eines Fachs; die Startseite '#/' zeigt alle Fächer
   const pathHash = (s) => '#/f/' + (s || curSubject()).id;
   const subjectIcon = (s) => s.icon || 'book';
+  const betaTag = (s) => (s.beta ? el('span', { class: 'beta', text: 'Beta' }) : null);
   // Sprache der Aufgabe (Englisch: en, sonst de)
   const subjOfEx = (ex) => { const t = ex && topicById(ex._topic); return t ? subjectById(t._subject) : null; };
   const langOf = (ex) => ((subjOfEx(ex) || {}).lang || 'de');
@@ -567,11 +568,10 @@
   }
 
   // ---------- Was ist neu: einmal pro Neuigkeit, nur für Leute, die die App schon benutzt haben ----------
-  const NEWS = { id: '2026-12-09b', items: [
-    ['play', '#C4302B', 'ClassPad-Video', 'In Mathe unter „Alle Videos“: So benutzt du den ClassPad richtig – mit sechs Tricks für die Arbeit.'],
-    ['play', '#5048C8', 'Videos auf YouTube', 'Bei jedem Mathe-Thema findest du jetzt gute Erklärvideos. Alle im Menü unter „Videos auf YouTube“.'],
-    ['grid', '#2E9D4F', 'Zettel zum Rechnen', 'Unter jeder Mathe-Aufgabe ist ein kleiner Zettel. Schreib mit Stift oder Finger.'],
-    ['pencil', '#2F6FDE', 'Handschrift', 'Beim Anlernen zeigt ein graues Zeichen die richtige Größe. Die Schrift ist jetzt glatter.'],
+  const NEWS = { id: '2026-12-12', items: [
+    ['book', '#A23B72', 'Neu: Deutsch (Beta)', 'Kurzgeschichten interpretieren nach dem Schema der Übungs-Kurzklausur – mit Probeklausur.'],
+    ['target', '#2C7A7B', 'Neu: BRC (Beta)', 'Stakeholder, Standortwahl und Rechnungswesen wie in der Trigema-Vertiefung – mit Probeklausur.'],
+    ['grid', '#2F6FDE', 'Fach fehlt?', 'Auf der Startseite bei „Deine Fächer“ auf „Ändern“ tippen und Deutsch oder BRC dazunehmen.'],
   ] };
   function openNews() {
     closeMenu();
@@ -610,7 +610,7 @@
       return el('a', { class: 'subj', href: pathHash(s), style: { '--c': s.color } },
         el('span', { class: 'subj-bg', 'aria-hidden': 'true' }, icon(subjectIcon(s))),
         el('span', { class: 'subj-head' }, el('span', { class: 'subj-ic' }, icon(subjectIcon(s))),
-          el('span', { class: 'subj-name' }, el('b', { text: s.name }), el('span', { text: s.sub }))),
+          el('span', { class: 'subj-name' }, el('b', null, s.name, betaTag(s)), el('span', { text: s.sub }))),
         el('span', { class: 'subj-prog' },
           el('span', { class: 'subj-bar' }, el('i', { style: { width: Math.round(100 * done / L.length) + '%' } })),
           el('span', { text: done + '/' + L.length + ' Level' }),
@@ -653,7 +653,7 @@
     const bar = el('div', { class: 'path-top' },
       el('button', { class: 'icon-btn pt-back', 'aria-label': 'Zur Startseite', onclick: () => go('#/') }, icon('back')),
       el('div', { class: 'pt-title' },
-        el('b', { text: s.name }), el('span', { class: 'pt-goal' }, el('i', { style: { width: Math.round(100 * c / g) + '%' } })),
+        el('b', null, s.name, betaTag(s)), el('span', { class: 'pt-goal' }, el('i', { style: { width: Math.round(100 * c / g) + '%' } })),
         el('span', { class: 'pt-goal-txt', text: c >= g ? 'Tagesziel geschafft' : 'Heute ' + c + ' von ' + g })),
       el('button', { class: 'icon-btn pt-menu', 'aria-label': 'Menü', onclick: openMenu }, icon('menu')));
     const path = el('div', { class: 'path' });
@@ -1224,7 +1224,7 @@
   // Lesetext (z. B. Spanisch) über der Aufgabe
   function readCard(ex, lang) {
     return el('section', { class: 'card read-card', lang: lang || 'es' }, el('div', { class: 'eyebrow', text: ex.readTitle || 'Lies den Text' }),
-      String(ex.read).split('\n').map((p) => el('p', { text: p })));
+      String(ex.read).split('\n').map((p, i) => el('p', null, ex.readNums ? el('span', { class: 'pnum', text: String(i + 1) }) : null, p)));
   }
   function viewExercise(ex, done, t) {
     const node = viewExerciseBody(ex, done, t);
@@ -2212,7 +2212,7 @@
       for (const s of SUBJECTS) {
         const on = sel.has(s.id);
         list.appendChild(el('button', { class: 'pick' + (on ? ' on' : ''), style: { '--c': s.color }, onclick: () => { if (on) sel.delete(s.id); else sel.add(s.id); draw(); } },
-          el('span', { class: 'pick-dot' }), el('span', { class: 'pick-text' }, el('b', { text: s.name }), el('span', { class: 'small muted', text: s.sub })),
+          el('span', { class: 'pick-dot' }), el('span', { class: 'pick-text' }, el('b', null, s.name, betaTag(s)), el('span', { class: 'small muted', text: s.sub })),
           el('span', { class: 'pick-check' }, on ? icon('check') : null)));
       }
     };

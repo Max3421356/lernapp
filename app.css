@@ -935,6 +935,7 @@ html.dark .hw-bl-row.sel { background: #17284A; }
 .acc-key:active { background: #E8F0FC; border-color: var(--accent, var(--blue)); }
 .read-card { border-left: 5px solid var(--accent, var(--blue)); font-size: 16.5px; line-height: 1.55; }
 .read-card p { margin: 6px 0; }
+.read-card .pnum { display: inline-block; min-width: 1.6em; margin-right: 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .read-card .eyebrow { margin-bottom: 2px; }
 html.dark .acc-key { background: var(--field); border-color: #3A4658; }
 html.dark .acc-key:active { background: #17284A; }
@@ -984,3 +985,7 @@ button.link-row { width: 100%; border: 0; font: inherit; font-weight: 600; text-
 .yt-ic .ic { width: 18px; height: 18px; }
 .yt-row .tr-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .yt-head { margin: 16px 4px 8px; padding-left: 10px; border-left: 5px solid var(--c, var(--blue)); }
+
+/* Beta-Schild neben neuen Fächern */
+.beta { display: inline-block; margin-left: 8px; padding: 1px 7px; border: 1.5px solid currentColor; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; line-height: 1.5; vertical-align: 3px; opacity: .85; }
+.subj .subj-name .beta { font-size: 11px; opacity: 1; color: #fff; }

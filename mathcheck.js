@@ -105,8 +105,10 @@ const MathCheck = (() => {
     try { const a = parse(clean(s)); return { ast: a, f: (x) => ev(a, x) }; } catch (e) { return null; }
   }
   // eine Zahl ohne x: 2,5  -3  1/4  -0,25
-  function num(s) {
-    const t = clean(s).replace(/^[a-z]\s*_?\d*\s*=\s*/, '').replace(/\s*(m|cm|GE|ME|€|Euro|Stück)\.?\s*$/i, '');
+  function num(s, big) {
+    let t = clean(s).replace(/^[a-z]\s*_?\d*\s*=\s*/, '').replace(/\s*(m|cm|GE|ME|€|Euro|Stück|%|Prozent)\.?\s*$/i, '');
+    // Tausenderpunkte (2.160.000 oder 3.466,80); mit ex.big auch 18.800 – sonst bleibt 2.625 ein Dezimalpunkt (Mathe)
+    if (/^-?\d{1,3}(\.\d{3}){2,}(,\d+)?$/.test(t) || /^-?\d{1,3}(\.\d{3})+,\d+$/.test(t) || (big && /^-?\d{1,3}(\.\d{3})+$/.test(t))) t = t.replace(/\./g, '');
     if (!t) return null;
     try { const a = parse(t); if (hasX(a)) return null; const v = ev(a, 0); return Number.isFinite(v) ? v : null; } catch (e) { return null; }
   }
@@ -213,7 +215,7 @@ const MathCheck = (() => {
     const kind = ex.math, tol = ex.tol;
     const ans = answer == null ? (ex.answers || [])[0] : answer;
     if (kind === 'zahl') {
-      const v = num(input), w = num(ans);
+      const v = num(input, ex.big), w = num(ans, ex.big);
       if (v === null) return 'invalid';
       return w !== null && close(v, w, tol) ? 'ok' : 'wrong';
     }
