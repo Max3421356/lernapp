@@ -1,7 +1,8 @@
 /* Lernapp – Handschrift. Man schreibt jedes Zeichen 3× (Apple Pencil oder Finger), danach wird jeder Text in dieser Schrift
    geschrieben: mit Überschriften, Textmarker, Unterstreichen, farbigem Stift, Listen und Tabellen. Ein Foto von einem Text wird
    erst erkannt (Texterkennung, Tabellen mit ihren Linien) und dann genauso umgewandelt. Arbeitsblätter (PDF, Foto oder eine
-   Lernapp-Datei mit Antworten) bekommen die Antworten in deiner Schrift, das Blatt bleibt der Hintergrund. Speichern als .goodnotes (echte Stiftstriche, in GoodNotes
+   Lernapp-Datei mit Antworten) bekommen die Antworten in deiner Schrift, das Blatt bleibt der Hintergrund.
+   Hat eine KI das Blatt in blauer Schrift ausgefüllt, wird die blaue Schrift vom Blatt genommen und in deiner Schrift geschrieben. Speichern als .goodnotes (echte Stiftstriche, in GoodNotes
    bearbeitbar) oder als PDF. Die Schrift bleibt auf dem Gerät (localStorage), man kann sie als Datei sichern. */
 (function (root) {
   'use strict';
@@ -827,7 +828,8 @@
       const lp = pitch || s * 1.9;
       const blockH = s * 1.35 + (lines.length - 1) * lp;
       let base0;
-      if (pitch) base0 = by + pitch - Math.min(pitch * 0.14, s * 0.25);
+      if (f.base > 0) base0 = by + f.base; // Grundlinie der blauen Schrift
+      else if (pitch) base0 = by + pitch - Math.min(pitch * 0.14, s * 0.25);
       else if (lines.length === 1 || bh < lp * 4) base0 = by + Math.max(s * 1.05, (bh - blockH) / 2 + s);
       else base0 = by + s * 1.4;
       lines.forEach((ln, j) => {
@@ -1334,7 +1336,7 @@
       done < CHARS.length ? el('a', { class: 'card hw-more', href: '#/schrift/lernen/' + Math.max(0, CHARS.findIndex((c) => !rawSamples(c).length)) },
         el('span', {}, el('b', { text: 'Noch ' + (CHARS.length - done) + ' Zeichen schreiben' }), el('span', { class: 'small muted', text: 'Fehlende Zeichen bleiben sonst leer.' })), icon('chev', 'chev')) : null,
       el('a', { class: 'card hw-more hw-blatt-link', href: '#/schrift/blatt' }, el('span', { class: 'hw-blatt-ic' }, icon('cards')),
-        el('span', {}, el('b', { text: 'Arbeitsblatt ausfüllen' }), el('span', { class: 'small muted', text: 'Antworten in deiner Schrift auf ein PDF oder Foto schreiben' })), icon('chev', 'chev')),
+        el('span', {}, el('b', { text: 'Arbeitsblatt ausfüllen' }), el('span', { class: 'small muted', text: 'Antworten in deiner Schrift auf ein PDF oder Foto – auch blau von einer KI ausgefüllt' })), icon('chev', 'chev')),
       el('section', { class: 'card hw-editor' },
         el('div', { class: 'hw-tools' },
           tool('t-head', 'Überschrift', () => linePrefix(/^#{1,2}\s+/, '# ')),
@@ -1412,7 +1414,19 @@
       cv.width = Math.round(v.width); cv.height = Math.round(v.height);
       const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
       await pg.render({ canvasContext: g, viewport: v }).promise;
-      out.push({ w: v1.width, h: v1.height, img: cv.toDataURL('image/jpeg', 0.85), px: cv.width, py: cv.height });
+      // Textschicht (für blaue Antworten: der genaue Text, ohne Texterkennung); y = Oberkante, alles in Punkt
+      const txt = [];
+      try {
+        const tc = await pg.getTextContent();
+        for (const it of tc.items || []) {
+          const str = String(it.str || '');
+          if (!str.trim() || !it.transform) continue;
+          const t = lib.Util.transform(v1.transform, it.transform), h = Math.hypot(t[2], t[3]);
+          if (!(h > 0) || Math.abs(t[1]) > Math.abs(t[0]) * 0.2) continue; // gedrehten Text auslassen
+          txt.push({ s: str, x: t[4], y: t[5] - h * 0.8, w: it.width > 0 ? it.width : h * 0.5 * str.length, h, base: t[5] });
+        }
+      } catch (e) { /* ohne Textschicht: Texterkennung */ }
+      out.push({ w: v1.width, h: v1.height, img: cv.toDataURL('image/jpeg', 0.85), px: cv.width, py: cv.height, txt });
       if (onProgress) onProgress(i / n);
     }
     try { pdf.destroy(); } catch (e) { /* egal */ }
@@ -1439,6 +1453,7 @@
         const o = { p, x: num(f.x), y: num(f.y), w: Math.max(4, num(f.w) || 100), h: Math.max(4, num(f.h) || 16), text: String(f.text == null ? '' : f.text), kind: f.kind === 'line' ? 'line' : 'box' };
         if (num(f.pitch) > 0) o.pitch = num(f.pitch);
         if (num(f.size) > 0) o.size = num(f.size);
+        if (num(f.base) > 0) o.base = num(f.base);
         if (f.align === 'center') o.align = 'center';
         return o;
       });
@@ -1450,6 +1465,346 @@
     }
     throw new Error('Dateityp');
   }
+  // =====================================================================
+  // Von einer KI ausgefüllt: blaue Schrift -> deine Handschrift
+  // Die KI schreibt die Antworten blau aufs Blatt. Die blaue Schrift wird gesucht, vom Blatt entfernt (alles andere
+  // bleibt, wie es war) und als Felder mit ihrem Text angelegt – die schreibt dann deine Handschrift. Den Text liefert
+  // die Textschicht des PDFs, sonst (Foto, Bild-PDF) die Texterkennung auf einem Bild nur aus der blauen Schrift.
+  // =====================================================================
+  const KI_PROMPT = 'Fülle bitte alle Lücken und Aufgaben auf diesem Arbeitsblatt aus. Schreib deine Antworten in blauer Schrift ' +
+    '(Farbe #1F4FD8, normale Schriftgröße) direkt in die Lücken, Kästchen, Tabellen und auf die Linien. Verändere sonst nichts am Blatt: ' +
+    'gleiche Seiten, gleiche Größe, nichts verschieben, nichts anderes blau färben, keine Erklärungen auf das Blatt. ' +
+    'Gib mir das ausgefüllte Blatt als PDF zurück.';
+  // blaue Tinte: deutlich blauer als Rot und Grün und kräftig (helles Blau von Kästchen oder Papier zählt nicht)
+  const inkBlue = (d, i) => { const r = d[i], g = d[i + 1], b = d[i + 2]; return b > 60 && b - Math.max(r, g) > 35 && b - Math.min(r, g) > 0.3 * b; };
+  const darkPx = (d, i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 < 150;
+  async function pixelsOf(src) {
+    const im = await loadImg(src);
+    const cv = document.createElement('canvas');
+    cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(im, 0, 0);
+    return { cv, g, img: g.getImageData(0, 0, cv.width, cv.height) };
+  }
+  const boxOf = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), n: a.n + b.n });
+  const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
+
+  // Blaue Schrift auf einer Seite -> Blöcke (zusammenhängender Text), jeder mit seinen Zeilen (Kasten, Grundlinie). Alles in Pixeln.
+  function findBlue(img) {
+    const { width: W, height: H, data: d } = img;
+    const core = new Uint8Array(W * H);
+    let n = 0;
+    for (let i = 0, j = 0; j < W * H; i += 4, j++) if (inkBlue(d, i)) { core[j] = 1; n++; }
+    const none = { core, blocks: [] };
+    if (n < 30) return none;
+    // zusammenhängende Flecken (Buchstaben)
+    const comps = [], stack = [], seen = new Uint8Array(W * H);
+    for (let j = 0; j < W * H; j++) {
+      if (!core[j] || seen[j]) continue;
+      let x0 = W, y0 = H, x1 = 0, y1 = 0, c = 0;
+      seen[j] = 1; stack.push(j);
+      while (stack.length) {
+        const q = stack.pop(), x = q % W, y = (q - x) / W;
+        c++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy; if (ny < 0 || ny >= H) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx; if (nx < 0 || nx >= W) continue;
+            const k = ny * W + nx; if (core[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+          }
+        }
+      }
+      const w = x1 + 1 - x0, h = y1 + 1 - y0;
+      // Rauschen, blaue Flächen und lange Linien sind keine Schrift
+      if (c < 3 || w > W * 0.5 || h > H * 0.12 || (w * h > 2500 && c > 0.55 * w * h) || (w > 40 && h < 4 && c > 0.6 * w * h)) continue;
+      comps.push({ x0, y0, x1: x1 + 1, y1: y1 + 1, n: c });
+    }
+    if (!comps.length) return none;
+    // Buchstaben -> Wörter/Zeilen: nebeneinander, gleiche Höhe
+    const near = (a, b) => {
+      const ha = a.y1 - a.y0, hb = b.y1 - b.y0;
+      const vo = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      const gap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+      return vo > 0.3 * Math.min(ha, hb) && gap < 0.9 * Math.max(ha, hb);
+    };
+    comps.sort((a, b) => a.x0 - b.x0);
+    const par = comps.map((_, i) => i);
+    const find = (i) => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
+    const hMax = Math.max(...comps.map((c) => c.y1 - c.y0));
+    for (let i = 0; i < comps.length; i++) {
+      for (let j = i + 1; j < comps.length && comps[j].x0 <= comps[i].x1 + 0.9 * hMax; j++) {
+        if (near(comps[i], comps[j])) { const a = find(i), b = find(j); if (a !== b) par[b] = a; }
+      }
+    }
+    const byRoot = new Map();
+    comps.forEach((c, i) => { const r = find(i); byRoot.set(r, byRoot.has(r) ? boxOf(byRoot.get(r), c) : Object.assign({}, c)); });
+    let groups = [...byRoot.values()];
+    for (let changed = true; changed;) {
+      changed = false;
+      outer: for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+        if (near(groups[i], groups[j])) { groups[i] = boxOf(groups[i], groups[j]); groups.splice(j, 1); changed = true; break outer; }
+      }
+    }
+    // i-Punkte, Umlaut-Punkte, Kommas: kleine Reste an die nächste Zeile hängen
+    const mh = median(groups.map((g) => g.y1 - g.y0));
+    const small = (g) => g.y1 - g.y0 < 0.5 * mh && g.x1 - g.x0 < 1.2 * mh;
+    const big = groups.filter((g) => !small(g)), rest = groups.filter(small);
+    for (const s of rest) {
+      let best = null, bd = Infinity;
+      for (const g of big) {
+        const gh = g.y1 - g.y0;
+        const hx = Math.max(g.x0 - s.x1, s.x0 - g.x1), vy = Math.max(g.y0 - s.y1, s.y0 - g.y1, 0);
+        if (hx > 0.3 * gh || vy > 0.6 * gh) continue;
+        const dd = vy + Math.max(0, hx);
+        if (dd < bd) { bd = dd; best = g; }
+      }
+      if (best) Object.assign(best, boxOf(best, s));
+    }
+    // Zeilen: Grundlinie und Mittellinie aus der Dichte je Pixelzeile
+    const lines = big.filter((g) => g.n >= 12).map((g) => {
+      const rows = [];
+      for (let y = g.y0; y < g.y1; y++) { let c = 0; for (let x = g.x0, k = y * W + g.x0; x < g.x1; x++, k++) c += core[k] ? 1 : 0; rows.push(c); }
+      const mx = Math.max(...rows);
+      let base = g.y1, xTop = g.y0;
+      for (let k = rows.length - 1; k >= 0; k--) if (rows[k] >= 0.35 * mx) { base = g.y0 + k + 1; break; }
+      for (let k = 0; k < rows.length; k++) if (rows[k] >= 0.35 * mx) { xTop = g.y0 + k; break; }
+      const cap = Math.max(base - g.y0, (base - xTop) * 1.45);
+      return Object.assign(g, { base, xTop, cap });
+    }).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+    // waagerechter Strich (Tabelle) zwischen zwei Zeilen?
+    const ruled = (a, b) => {
+      const x0 = Math.max(a.x0, b.x0), x1 = Math.min(a.x1, b.x1);
+      if (x1 - x0 < 4) return false;
+      for (let y = Math.max(0, a.base + 2); y < Math.min(H, b.y0); y++) {
+        let c = 0;
+        for (let x = x0; x < x1; x++) { const k = y * W + x; if (!core[k] && darkPx(d, k * 4)) c++; }
+        if (c > 0.6 * (x1 - x0)) return true;
+      }
+      return false;
+    };
+    // Zeilen -> Blöcke (Absätze)
+    const blocks = [];
+    for (const ln of lines) {
+      const h = ln.y1 - ln.y0;
+      const b = blocks.find((B) => {
+        const last = B.lines[B.lines.length - 1], lh = last.y1 - last.y0;
+        if (ln.y0 <= last.y0 + lh * 0.5) return false;
+        if (ln.y0 - last.y1 > 0.7 * Math.max(lh, last.cap) || h > lh * 1.5 || lh > h * 1.5) return false;
+        if (Math.min(ln.x1, B.x1) <= Math.max(ln.x0, B.x0) || Math.abs(ln.x0 - B.x0) > 3 * last.cap) return false;
+        return !ruled(last, ln);
+      });
+      if (b) { b.lines.push(ln); Object.assign(b, boxOf(b, ln)); } else blocks.push(Object.assign({ lines: [ln] }, { x0: ln.x0, y0: ln.y0, x1: ln.x1, y1: ln.y1, n: ln.n }));
+    }
+    // freier Platz rechts (bis zum nächsten Gedruckten oder zum Rand) und – bei mehreren Zeilen – darunter
+    const free = (x0, y0, x1, y1) => {
+      x0 = Math.max(0, Math.round(x0)); x1 = Math.min(W, Math.round(x1)); y0 = Math.max(0, Math.round(y0)); y1 = Math.min(H, Math.round(y1));
+      for (let y = y0; y < y1; y++) for (let x = x0, k = y * W + x0; x < x1; x++, k++) if (core[k] || darkPx(d, k * 4)) return false;
+      return true;
+    };
+    const limit = W - Math.max(8, W * 0.04);
+    for (const B of blocks) {
+      let xr = limit;
+      for (const ln of B.lines) {
+        const y0 = Math.round(ln.base - ln.cap * 0.9), y1 = Math.round(ln.base - ln.cap * 0.15);
+        for (let x = Math.ceil(ln.x1 + ln.cap * 0.3); x < xr; x++) {
+          if (!free(x, y0, x + 1, y1)) { xr = Math.min(xr, x - ln.cap * 0.35); break; }
+        }
+      }
+      B.xr = Math.max(B.x1, Math.min(xr, limit));
+      B.cap = median(B.lines.map((l) => l.cap));
+      B.pitch = B.lines.length > 1 ? (B.lines[B.lines.length - 1].base - B.lines[0].base) / (B.lines.length - 1) : 0;
+      B.extra = 0;
+      if (B.pitch) {
+        let base = B.lines[B.lines.length - 1].base;
+        while (B.extra < 3 && free(B.x0, base + B.pitch - B.cap * 0.9, B.xr, base + B.pitch - B.cap * 0.15) && base + B.pitch < H - B.cap) { B.extra++; base += B.pitch; }
+      }
+    }
+    return { core, blocks };
+  }
+
+  // Text der blauen Zeilen aus der Textschicht des PDFs (sc = Pixel je Punkt); true, wenn jede Zeile Text bekam
+  function blueTextFromPdf(found, txt, img, sc) {
+    const { width: W, data: d } = img, core = found.core;
+    const all = found.blocks.flatMap((B) => B.lines);
+    for (const ln of all) { ln.items = []; ln.cover = 0; }
+    for (const it of txt || []) {
+      const x0 = Math.max(0, Math.floor(it.x * sc)), x1 = Math.min(W, Math.ceil((it.x + it.w) * sc));
+      const y0 = Math.max(0, Math.floor(it.y * sc)), y1 = Math.min(img.height, Math.ceil((it.base + it.h * 0.22) * sc));
+      let blue = 0, dk = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const k = y * W + x; if (core[k]) blue++; else if (darkPx(d, k * 4)) dk++; }
+      if (blue < 4 || blue < 1.5 * dk) continue;
+      const cx = (x0 + x1) / 2, cy = (it.base - it.h * 0.3) * sc;
+      const ln = all.find((l) => cx >= l.x0 - 2 && cx <= l.x1 + 2 && cy >= l.y0 - (l.y1 - l.y0) * 0.3 && cy <= l.y1 + (l.y1 - l.y0) * 0.3);
+      if (ln) { ln.items.push({ s: it.s, x0, x1, h: it.h * sc }); ln.cover += x1 - x0; }
+    }
+    let ok = true;
+    for (const ln of all) {
+      ln.items.sort((a, b) => a.x0 - b.x0);
+      let t = '', last = null;
+      for (const it of ln.items) {
+        if (last && it.x0 - last.x1 > 0.15 * it.h && !/\s$/.test(t) && !/^\s/.test(it.s)) t += ' ';
+        t += it.s; last = it;
+      }
+      ln.text = t.replace(/\s+/g, ' ').trim();
+      if (!ln.text || ln.cover < 0.7 * (ln.x1 - ln.x0)) { ln.text = ''; ok = false; }
+    }
+    return ok;
+  }
+  // Texterkennung auf einem Bild nur aus der blauen Schrift (schwarz auf weiß) – für Zeilen ohne Text
+  async function blueTextFromOcr(found, img, worker) {
+    const { width: W, height: H } = img, core = found.core;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'), out = g.createImageData(W, H), o = out.data, d = img.data;
+    // Graustufen nach „wie blau“ (mit Kantenglättung liest die Texterkennung besser als nur schwarz/weiß)
+    for (let j = 0, i = 0; j < W * H; j++, i += 4) {
+      const v = core[j] ? 0 : Math.max(0, Math.min(255, 255 - (d[i + 2] - Math.max(d[i], d[i + 1]) - 6) * 4));
+      o[i] = o[i + 1] = o[i + 2] = v; o[i + 3] = 255;
+    }
+    g.putImageData(out, 0, 0);
+    const res = await worker.recognize(cv, {}, { text: true, blocks: true });
+    const data = (res && res.data) || {};
+    const todo = found.blocks.flatMap((B) => B.lines).filter((l) => !l.text);
+    for (const l of todo) l.words = [];
+    for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const w of l.words || []) {
+      const t = String(w.text || '').trim();
+      if (!t || !w.bbox) continue;
+      const cx = (w.bbox.x0 + w.bbox.x1) / 2, cy = (w.bbox.y0 + w.bbox.y1) / 2;
+      const ln = todo.find((L) => cx >= L.x0 - 3 && cx <= L.x1 + 3 && cy >= L.y0 - 3 && cy <= L.y1 + 3);
+      if (ln) ln.words.push({ t, x: w.bbox.x0 });
+    }
+    for (const l of todo) l.text = l.words.sort((a, b) => a.x - b.x).map((w) => w.t).join(' ').trim();
+  }
+  // Block -> Text: Zeilen, die bis zum rechten Rand gehen, laufen weiter (umbrechen neu), sonst neue Zeile
+  function blockText(B) {
+    const w = B.x1 - B.x0;
+    let t = '';
+    B.lines.forEach((l, i) => {
+      if (!l.text) return;
+      if (t) {
+        const prev = B.lines[i - 1];
+        const flow = prev && prev.x1 >= B.x0 + 0.75 * w && Math.abs(l.x0 - B.x0) < B.cap;
+        if (flow && /[A-Za-zÄÖÜäöüß]-$/.test(t) && /^[a-zäöüß]/.test(l.text)) t = t.slice(0, -1);
+        else t += flow ? ' ' : '\n';
+      }
+      t += l.text;
+    });
+    return t.trim();
+  }
+  // blaue Schrift in den Kästen (Pixel) entfernen: Pixel durch die Nachbarn links/rechts ersetzen (so bleiben Linien ganz)
+  function eraseBlue(img, rects) {
+    const { width: W, height: H, data: d } = img;
+    const m = new Uint8Array(W * H);
+    const lum = (i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    const tint = (i) => d[i + 2] - Math.max(d[i], d[i + 1]);
+    for (const r of rects) {
+      const x0 = Math.max(0, Math.floor(r[0])), y0 = Math.max(0, Math.floor(r[1])), x1 = Math.min(W, Math.ceil(r[2])), y1 = Math.min(H, Math.ceil(r[3]));
+      if (x1 - x0 < 3 || y1 - y0 < 3) continue;
+      // Papier am Rand des Kastens: so blau und so hell ist hier der Untergrund (Fotos: gelbliches, graues Papier)
+      const et = [], el_ = [];
+      for (let x = x0; x < x1; x += 2) for (const y of [y0, y1 - 1]) { const i = (y * W + x) * 4; et.push(tint(i)); el_.push(lum(i)); }
+      const bt = median(et), bl = median(el_);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        if (!inkBlue(d, (y * W + x) * 4)) continue;
+        // Kern + 1 px immer; bis 3 px dunkler Saum (Unschärfe), bis 6 px blasser blauer Saum (Kantenglättung, JPEG)
+        for (let dy = -6; dy <= 6; dy++) {
+          const ny = y + dy; if (ny < y0 || ny >= y1) continue;
+          for (let dx = -6; dx <= 6; dx++) {
+            const nx = x + dx; if (nx < x0 || nx >= x1) continue;
+            const k = ny * W + nx;
+            if (m[k]) continue;
+            const ad = Math.max(Math.abs(dx), Math.abs(dy));
+            if (ad <= 1 || tint(k * 4) > bt + 4 || (ad <= 3 && lum(k * 4) < bl - 14)) m[k] = 1;
+          }
+        }
+      }
+    }
+    for (let y = 0; y < H; y++) {
+      let x = 0;
+      while (x < W) {
+        if (!m[y * W + x]) { x++; continue; }
+        let e = x; while (e < W && m[y * W + e]) e++;
+        // Farbe links und rechts der Lücke (Mittel aus bis zu 3 Pixeln, gegen Bildrauschen)
+        const side = (from, step) => {
+          const c = [0, 0, 0]; let n = 0;
+          for (let k = from; k >= 0 && k < W && n < 3 && !m[y * W + k]; k += step, n++) { const i = (y * W + k) * 4; c[0] += d[i]; c[1] += d[i + 1]; c[2] += d[i + 2]; }
+          return n ? c.map((v) => v / n) : null;
+        };
+        let a = side(x - 1, -1), b = side(e, 1);
+        if (!a) a = b; if (!b) b = a;
+        const len = e - x, lm = (c) => c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
+        // lange Lücke mit dunklem Nachbarn: mit dem hellen Untergrund füllen (sonst verschmiert Gedrucktes daneben)
+        if (a && len > 12 && Math.abs(lm(a) - lm(b)) > 30) { if (lm(a) > lm(b)) b = a; else a = b; }
+        for (let k = x; k < e; k++) {
+          const i = (y * W + k) * 4, t = (k - x + 1) / (len + 1);
+          for (let c = 0; c < 3; c++) d[i + c] = a ? Math.round(a[c] * (1 - t) + b[c] * t) : 255;
+        }
+        x = e;
+      }
+    }
+    // weißes (digitales) Blatt: das leise JPEG-Rauschen, wo die Schrift war, ganz weiß machen
+    for (const r of rects) {
+      const x0 = Math.max(0, Math.floor(r[0])), y0 = Math.max(0, Math.floor(r[1])), x1 = Math.min(W, Math.ceil(r[2])), y1 = Math.min(H, Math.ceil(r[3]));
+      if (x1 - x0 < 3 || y1 - y0 < 3) continue;
+      const edge = [];
+      for (let x = x0; x < x1; x += 2) edge.push(lum((y0 * W + x) * 4), lum(((y1 - 1) * W + x) * 4));
+      if (median(edge) < 250) continue;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const i = (y * W + x) * 4;
+        if (Math.min(d[i], d[i + 1], d[i + 2]) > 232 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 14) d[i] = d[i + 1] = d[i + 2] = 255;
+      }
+    }
+  }
+  // Bild der Seite ohne die blaue Schrift der Felder (rects in Punkt)
+  async function cleanedImg(src, p, rectsPt) {
+    const { g, img } = await pixelsOf(src);
+    const sc = img.width / p.w;
+    eraseBlue(img, rectsPt.map((r) => [r[0] * sc, r[1] * sc, (r[0] + r[2]) * sc, (r[1] + r[3]) * sc]));
+    g.putImageData(img, 0, 0);
+    return g.canvas.toDataURL('image/jpeg', 0.9);
+  }
+  // Blatt mit blauer Schrift -> Felder; die Seiten bekommen das Bild ohne Blau (das Original bleibt in p.orig)
+  async function readBlue(sh, onProgress) {
+    const fields = [];
+    let worker = null;
+    try {
+      for (let pi = 0; pi < sh.pages.length; pi++) {
+        const p = sh.pages[pi];
+        const prog = (f) => { if (onProgress) onProgress((pi + f) / sh.pages.length); };
+        prog(0);
+        const { img } = await pixelsOf(p.img);
+        const found = findBlue(img);
+        if (!found.blocks.length) continue;
+        const sc = img.width / p.w, k = 1 / sc;
+        if (!blueTextFromPdf(found, p.txt, img, sc)) {
+          if (!worker) {
+            await loadScript(TESS, 'Tesseract');
+            worker = await root.Tesseract.createWorker('deu', 1, { logger: (m) => { if (m && m.status === 'recognizing text') prog(0.1 + 0.85 * (m.progress || 0)); } });
+          }
+          await blueTextFromOcr(found, img, worker);
+        }
+        const rects = [];
+        for (const B of found.blocks) {
+          const text = blockText(B);
+          if (!text) continue;
+          const pad = B.cap * 0.45;
+          const x = B.x0 - 2, y = B.y0 - pad, l0 = B.lines[0];
+          const bottom = B.y1 + pad * 0.6 + B.extra * B.pitch;
+          const f = { p: pi, x: x * k, y: y * k, w: (B.xr - x) * k, h: (bottom - y) * k, text, kind: B.pitch ? 'line' : 'box', size: B.cap * 1.05 * k, base: (l0.base - y) * k };
+          if (B.pitch) f.pitch = B.pitch * k;
+          f.blue = [(B.x0 - 8) * k, (B.y0 - 8) * k, (B.x1 - B.x0 + 16) * k, (B.y1 - B.y0 + 16) * k];
+          fields.push(f);
+          rects.push(f.blue);
+        }
+        if (rects.length) { p.orig = p.img; p.img = await cleanedImg(p.orig, p, rects); }
+        prog(1);
+      }
+    } finally {
+      if (worker) worker.terminate();
+      for (const p of sh.pages) delete p.txt;
+    }
+    return fields;
+  }
+
   const saveSheetNow = () => idb.set('sheet', SHEET).catch(() => toast('Blatt konnte auf dem Gerät nicht gespeichert werden'));
   let sheetTimer = 0;
   const saveSheet = () => { clearTimeout(sheetTimer); sheetTimer = setTimeout(saveSheetNow, 400); };
@@ -1464,11 +1819,29 @@
   function openSheet(btn) {
     pickFile('', async (file) => {
       if (btn) { btn.disabled = true; btn.classList.add('busy'); }
+      let wait = null;
       try {
         const sh = await readSheetFile(file, null);
+        let blue = 0;
+        if (!sh.fields.length) {
+          // von einer KI blau ausgefüllt? Dann die blaue Schrift in Felder verwandeln
+          const bar = el('i');
+          wait = el('div', { class: 'menu-ov show hw-ov' }, el('div', { class: 'hw-sheet', role: 'status' },
+            el('p', { class: 'small', text: 'Blaue Schrift wird gesucht und gelesen …' }), el('span', { class: 'hw-bar' }, bar)));
+          document.body.appendChild(wait);
+          try {
+            sh.fields = await readBlue(sh, (f) => { bar.style.width = Math.round(f * 100) + '%'; });
+            blue = sh.fields.length;
+          } catch (e) {
+            console.error(e);
+            toast(navigator.onLine === false ? 'Zum Lesen der blauen Schrift braucht die App einmal Internet' : 'Blaue Schrift konnte nicht gelesen werden');
+          }
+        }
         SHEET = sh;
         await saveSheetNow();
-        toast(sh.fields.length ? 'Blatt geöffnet: ' + sh.fields.length + (sh.fields.length === 1 ? ' Antwort' : ' Antworten') : 'Blatt geöffnet – tippe auf „+ Feld“');
+        if (blue) toast(blue + (blue === 1 ? ' blaue Antwort' : ' blaue Antworten') + ' in deiner Handschrift – bitte kurz prüfen');
+        else if (!wait || sh.fields.length) toast(sh.fields.length ? 'Blatt geöffnet: ' + sh.fields.length + (sh.fields.length === 1 ? ' Antwort' : ' Antworten') : 'Blatt geöffnet – tippe auf „+ Feld“');
+        else toast('Keine blaue Schrift gefunden – tippe auf „+ Feld“');
         sheetEditor();
       } catch (e) {
         const known = e && (e.message === 'Dateityp' || e.message === 'kein Blatt' || e instanceof SyntaxError);
@@ -1476,8 +1849,30 @@
         toast(e && e.message === 'Dateityp' ? 'Bitte ein PDF, ein Foto oder eine Arbeitsblatt-Datei wählen'
           : e && e.message === 'kein Blatt' || e instanceof SyntaxError ? 'Diese Datei ist kein Arbeitsblatt'
             : navigator.onLine === false ? 'Für PDFs braucht die App einmal Internet' : 'Datei konnte nicht geöffnet werden');
-      } finally { if (btn) { btn.disabled = false; btn.classList.remove('busy'); } }
+      } finally { if (wait) wait.remove(); if (btn) { btn.disabled = false; btn.classList.remove('busy'); } }
     });
+  }
+  // Auftrag für die KI in die Zwischenablage
+  function copyPrompt() {
+    const done = () => toast('Auftrag kopiert – jetzt bei der KI einfügen');
+    const fallback = () => {
+      const ta = el('textarea', { style: { position: 'fixed', top: '-1000px' } });
+      ta.value = KI_PROMPT; document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      ta.remove();
+      if (ok) done(); else toast('Kopieren ging nicht – bitte den Text oben markieren');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(KI_PROMPT).then(done, fallback); else fallback();
+  }
+  function kiCard() {
+    return el('details', { class: 'card hw-ki' },
+      el('summary', {}, el('b', { text: 'Von einer KI ausfüllen lassen' }), el('span', { class: 'small muted', text: 'Blaue Schrift wird zu deiner Handschrift' })),
+      el('ol', { class: 'hw-ki-steps' },
+        el('li', {}, el('span', { text: 'Schick das Arbeitsblatt (PDF oder Foto) an eine KI, zusammen mit diesem Auftrag:' }),
+          el('blockquote', { class: 'hw-ki-prompt small', text: KI_PROMPT }),
+          el('button', { class: 'btn ghost', type: 'button', onclick: copyPrompt }, 'Auftrag kopieren')),
+        el('li', { text: 'Das ausgefüllte Blatt (PDF oder Bild) hier öffnen. Die blaue Schrift verschwindet vom Blatt und steht in deiner Handschrift da – alles andere bleibt genau, wie es war.' }),
+        el('li', { text: 'Kurz prüfen, dann „Für GoodNotes speichern“.' })));
   }
   async function viewSheet() {
     loadFont();
@@ -1496,7 +1891,8 @@
         el('h2', { text: 'Arbeitsblatt ausfüllen' }),
         el('p', { text: 'Öffne ein Arbeitsblatt als PDF oder Foto. Du tippst die Antworten ein, und sie stehen in deiner Handschrift auf dem Blatt – in Lücken, Kästchen und Tabellen.' }),
         el('p', { class: 'small muted', text: 'Hast du eine fertige Arbeitsblatt-Datei (.json) mit Antworten, öffne einfach diese.' }),
-        btn));
+        btn),
+      kiCard());
   }
 
   function sheetEditor() {
@@ -1506,8 +1902,8 @@
     const pageEls = sh.pages.map((p, pi) => {
       const ink = el('div', { class: 'hw-bl-ink' });
       const boxes = el('div', { class: 'hw-bl-boxes' });
-      const wrap = el('div', { class: 'hw-bl-page', style: { aspectRatio: p.w + ' / ' + p.h }, 'aria-label': 'Seite ' + (pi + 1) },
-        el('img', { class: 'hw-bl-bg', src: p.img, alt: '', draggable: 'false' }), ink, boxes);
+      const bg = el('img', { class: 'hw-bl-bg', src: p.img, alt: '', draggable: 'false' });
+      const wrap = el('div', { class: 'hw-bl-page', style: { aspectRatio: p.w + ' / ' + p.h }, 'aria-label': 'Seite ' + (pi + 1) }, bg, ink, boxes);
       // Tippen ins Blatt: neues Feld (wenn „+ Feld“ an ist), sonst Auswahl aufheben
       boxes.addEventListener('click', (e) => {
         if (e.target !== boxes) return;
@@ -1520,7 +1916,7 @@
         sel = sh.fields.length - 1;
         saveSheet(); renderList(); refresh(); focusEdit();
       });
-      return { wrap, ink, boxes };
+      return { wrap, ink, boxes, bg };
     });
     const list = el('div', { class: 'hw-bl-list' });
     const warn = el('div', { class: 'hw-warn', hidden: true });
@@ -1570,10 +1966,17 @@
       edit.classList.toggle('above', !below);
     }
     function removeField(i) {
-      if (!sh.fields[i]) return;
+      const f = sh.fields[i];
+      if (!f) return;
       sh.fields.splice(i, 1);
       sel = sel === i ? -1 : sel > i ? sel - 1 : sel;
       saveSheet(); renderList(); refresh();
+      // Feld aus blauer Schrift gelöscht: die blaue Schrift kommt wieder aufs Blatt
+      const p = sh.pages[f.p];
+      if (f.blue && p && p.orig) {
+        const rects = sh.fields.filter((g) => g.p === f.p && g.blue).map((g) => g.blue);
+        cleanedImg(p.orig, p, rects).then((img) => { p.img = img; pageEls[f.p].bg.src = img; saveSheet(); }).catch((e) => console.error(e));
+      }
     }
     // ausgewähltes Feld verschieben, an der Ecke größer/kleiner ziehen
     function dragify(b, i) {
@@ -1680,13 +2083,14 @@
     ctx.screen({ title: 'Arbeitsblatt', sub: sh.title || 'Arbeitsblatt', back: '#/schrift', color: '#2F6FDE', cls: 'hw-page-main' },
       el('section', { class: 'card hw-bl-head' },
         el('div', { class: 'hw-tools' }, addBtn, showBtn, fileBtn),
-        el('p', { class: 'small muted', text: 'Feld antippen: Antwort ändern, Feld verschieben oder an der Ecke unten rechts größer ziehen.' })),
+        el('p', { class: 'small muted', text: 'Feld antippen: Antwort ändern, Feld verschieben oder an der Ecke unten rechts größer ziehen.' + (sh.fields.some((f) => f.blue) ? ' Löschst du ein Feld aus blauer Schrift, steht die blaue Schrift wieder auf dem Blatt.' : '') })),
       warn,
       el('div', { class: 'hw-bl-pages' }, pageEls.map((pe) => pe.wrap)),
       el('section', { class: 'card hw-bl-answers' }, el('h2', { class: 'hw-h', text: 'Antworten' }), list),
       optCard(SEGS.filter(([k]) => k !== 'paper' && k !== 'gap'), opts, refresh),
       el('section', { class: 'card hw-export' }, gnBtn, pdfBtn,
-        el('p', { class: 'small muted', text: 'Das Blatt ist in GoodNotes der Hintergrund, deine Antworten sind echte Stiftstriche.' })));
+        el('p', { class: 'small muted', text: 'Das Blatt ist in GoodNotes der Hintergrund, deine Antworten sind echte Stiftstriche.' })),
+      kiCard());
     renderList();
     refresh();
   }
@@ -1717,6 +2121,7 @@
       sheetLayout: (sh, o) => layoutSheet(sh, Object.assign({}, OPT_DEF, o || {})),
       openSheetFile: async (file) => { SHEET = await readSheetFile(file, null); await saveSheetNow(); return SHEET; },
       sheet: () => SHEET,
+      findBlue, readBlue, KI_PROMPT,
       sheetGoodnotes: async (o) => { const L = layoutSheet(SHEET, Object.assign({}, OPT_DEF, o || {})); return X.toGoodnotes(sheetDoc(L, SHEET), await thumbnail(L.pages[0], L, SHEET.pages[0].img)); },
       sheetPdf: async (o) => { const L = layoutSheet(SHEET, Object.assign({}, OPT_DEF, o || {})); return X.toPdf(sheetDoc(L, SHEET)); },
     },

@@ -568,10 +568,8 @@
   }
 
   // ---------- Was ist neu: einmal pro Neuigkeit, nur für Leute, die die App schon benutzt haben ----------
-  const NEWS = { id: '2026-12-12', items: [
-    ['book', '#A23B72', 'Neu: Deutsch (Beta)', 'Kurzgeschichten interpretieren nach dem Schema der Übungs-Kurzklausur – mit Probeklausur.'],
-    ['target', '#2C7A7B', 'Neu: BRC (Beta)', 'Stakeholder, Standortwahl und Rechnungswesen wie in der Trigema-Vertiefung – mit Probeklausur.'],
-    ['grid', '#2F6FDE', 'Fach fehlt?', 'Auf der Startseite bei „Deine Fächer“ auf „Ändern“ tippen und Deutsch oder BRC dazunehmen.'],
+  const NEWS = { id: '2026-12-14', items: [
+    ['pencil', '#2F6FDE', 'Arbeitsblatt von der KI', 'Lass ein Arbeitsblatt von einer KI in blauer Schrift ausfüllen und öffne es unter Handschrift → Arbeitsblatt. Die blaue Schrift wird zu deiner Handschrift, der Rest des Blatts bleibt gleich – fertig für GoodNotes.'],
   ] };
   function openNews() {
     closeMenu();
