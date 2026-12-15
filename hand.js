@@ -16,14 +16,18 @@
     ['Großbuchstaben', 'ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ'],
     ['Ziffern', '0123456789'],
     ['Satzzeichen', '.,:;!?-()"\'/+=%→'],
+    ['Sonderzeichen', '§€$&@#*<>[]°²³'],
   ];
   const CHARS = GROUPS.flatMap(([, s]) => [...s]);
   const SAMPLES = 3;
   const NAMES = { '.': 'Punkt', ',': 'Komma', ':': 'Doppelpunkt', ';': 'Semikolon', '!': 'Ausrufezeichen', '?': 'Fragezeichen',
     '-': 'Bindestrich', '(': 'Klammer auf', ')': 'Klammer zu', '"': 'Anführungszeichen', "'": 'Apostroph', '/': 'Schrägstrich',
-    '+': 'Plus', '=': 'Gleich', '%': 'Prozent', '→': 'Pfeil' };
+    '+': 'Plus', '=': 'Gleich', '%': 'Prozent', '→': 'Pfeil', '§': 'Paragraf', '€': 'Euro', '$': 'Dollar', '&': 'Und-Zeichen',
+    '@': 'At-Zeichen', '#': 'Raute', '*': 'Sternchen', '<': 'Kleiner als', '>': 'Größer als', '[': 'Eckige Klammer auf',
+    ']': 'Eckige Klammer zu', '°': 'Grad', '²': 'Hoch 2', '³': 'Hoch 3' };
   const HINTS = { '"': 'Gilt für „ und “. Schreib es so, wie du es meistens machst.', '→': 'Für Pfeile in deinen Notizen. Tippen kannst du -> oder →.',
-    'ß': 'Wenn du es auslässt, wird „ss“ geschrieben.' };
+    'ß': 'Wenn du es auslässt, wird „ss“ geschrieben.', '§': 'Für Gesetze wie § 433 BGB.',
+    '²': 'Klein und hoch, wie in x². Tippen kannst du x^2 oder x².', '³': 'Klein und hoch, wie in cm³. Tippen kannst du ^3 oder ³.' };
 
   // Hilfslinien im Schreibfeld (Anteil der Feldhöhe): Oberlänge, Mittellinie, Grundlinie, Unterlänge
   const G = { top: 0.18, xh: 0.40, base: 0.66, desc: 0.86 };
@@ -112,6 +116,20 @@
     '=': [34, 'M0,-38L34,-38M0,-20L34,-20'],
     '%': [46, 'M40,-92L4,0M18,-76A8,12 0 1 0 2,-76A8,12 0 1 0 18,-76M44,-16A8,12 0 1 0 28,-16A8,12 0 1 0 44,-16'],
     '→': [50, 'M0,-28L50,-28M38,-40L50,-28L38,-16'],
+    '§': [30, 'M26,-82C23,-92 5,-93 5,-80C5,-66 27,-64 27,-50C27,-39 10,-38 6,-45M4,-12C7,0 26,0 26,-12C26,-26 3,-28 3,-42C3,-54 21,-54 24,-47'],
+    '€': [50, 'M48,-80A26,46 0 1 0 48,-12M0,-56L34,-56M0,-38L30,-38'],
+    '$': [46, 'M44,-80C38,-92 22,-94 12,-90C1,-86 0,-68 10,-60C18,-54 32,-50 38,-44C48,-36 48,-12 36,-4C24,4 6,2 0,-12M22,-102L22,10'],
+    '&': [46, 'M44,0L14,-58C6,-72 10,-92 24,-92C38,-92 40,-74 30,-64L10,-44C0,-34 2,-2 22,-2C34,-2 40,-12 44,-26'],
+    '@': [50, 'M33,-44C30,-54 16,-54 15,-42C14,-30 30,-28 32,-38M34,-52L32,-30C31,-22 40,-20 44,-28C50,-40 46,-64 26,-68C8,-70 -2,-52 0,-36C2,-16 20,-6 38,-10'],
+    '#': [40, 'M14,-80L8,-12M32,-80L26,-12M2,-58L40,-58M0,-34L38,-34'],
+    '*': [34, 'M17,-92L17,-60M3,-84L31,-68M31,-84L3,-68'],
+    '<': [34, 'M34,-56L0,-30L34,-4'],
+    '>': [34, 'M0,-56L34,-30L0,-4'],
+    '[': [16, 'M16,-96L2,-96L2,6L16,6'],
+    ']': [16, 'M0,-96L14,-96L14,6L0,6'],
+    '°': [24, 'M20,-82A8,9 0 1 0 4,-82A8,9 0 1 0 20,-82'],
+    '²': [22, 'M1,-86Q2,-96 11,-96Q20,-96 20,-86Q20,-78 13,-71L0,-50L21,-50'],
+    '³': [21, 'M1,-92Q5,-96 10,-96Q19,-96 19,-85.5Q19,-75 9,-75Q20,-75 20,-62.5Q20,-50 10,-50Q3,-50 0,-55'],
   };
   // Umlaute: Grundbuchstabe mit zwei Punkten
   for (const [u, b, y] of [['ä', 'a', -68], ['ö', 'o', -68], ['ü', 'u', -68], ['Ä', 'A', -106], ['Ö', 'O', -106], ['Ü', 'U', -106]]) {
@@ -496,7 +514,7 @@
   }
 
   // Zeichen ohne eigene Vorlage: Ersatz (z. B. „ -> ", ä -> a mit zwei Punkten)
-  const SAME = { '„': '"', '“': '"', '”': '"', '«': '"', '»': '"', '‚': "'", '‘': "'", '’': "'", '`': "'", '´': "'", '–': '-', '—': '-', '−': '-', '‐': '-', '×': 'x', '·': '.' };
+  const SAME = { '„': '"', '“': '"', '”': '"', '«': '"', '»': '"', '‚': "'", '‘': "'", '’': "'", '`': "'", '´': "'", '–': '-', '—': '-', '−': '-', '‐': '-', '×': 'x', '·': '.', 'ı': 'i' };
   const UML = { 'ä': 'a', 'ö': 'o', 'ü': 'u', 'Ä': 'A', 'Ö': 'O', 'Ü': 'U' };
   function withDots(smp) {
     let minY = 0;
@@ -516,6 +534,8 @@
     t = t.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').replace(/ /g, ' ').replace(/…/g, '...');
     if (!rawSamples('ß').length) t = t.replace(/ß/g, 'ss');
     if (rawSamples('→').length) t = t.replace(/->/g, '→'); else t = t.replace(/→/g, '->');
+    // x^2, cm^3 -> x², cm³ (wenn diese Zeichen geschrieben sind)
+    for (const [c, n] of [['²', '2'], ['³', '3']]) if (rawSamples(c).length) t = t.replace(new RegExp('\\^' + n + '(?!\\d)', 'g'), c);
     return t;
   }
   // eine Zeile Markup in Zeichen mit Stil zerlegen: ==markiert==, __unterstrichen__, **farbig**
@@ -828,7 +848,7 @@
       const lp = pitch || s * 1.9;
       const blockH = s * 1.35 + (lines.length - 1) * lp;
       let base0;
-      if (f.base > 0) base0 = by + f.base; // Grundlinie der blauen Schrift
+      if (f.base > 0) base0 = by + f.base * S; // Grundlinie der blauen Schrift (f.base ist in Punkt wie f.y)
       else if (pitch) base0 = by + pitch - Math.min(pitch * 0.14, s * 0.25);
       else if (lines.length === 1 || bh < lp * 4) base0 = by + Math.max(s * 1.05, (bh - blockH) / 2 + s);
       else base0 = by + s * 1.4;
@@ -1385,8 +1405,21 @@
     for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i);
     return out;
   }
+  // große Leinwand gleich freigeben (iPad: sonst ist der Speicher für Leinwände schnell voll)
+  const freeCanvas = (cv) => { try { cv.width = cv.height = 0; } catch (e) { /* egal */ } };
+  // Seiten von PDFs und Fotos: so groß, dass gedruckte Schrift auch auf dem iPad in GoodNotes scharf ist (A4: etwa 250 dpi)
+  const PAGE_PX = 3000, PAGE_Q = 0.9;
+  // hat die Seite blaue Schrift? Dann bekommt sie zusätzlich ein verlustfreies Bild (PNG): darauf wird die blaue Schrift
+  // gesucht und entfernt – ein JPEG verschmiert Blau in die Umgebung, das bliebe als blasse Schlieren auf dem Blatt
+  function blueLossless(g, cv, page) {
+    try {
+      const d = g.getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 0; i < d.length; i += 12) if (inkBlue(d, i) && ++n > 40) { page.src = cv.toDataURL('image/png'); return; }
+    } catch (e) { /* ohne: dann eben das JPEG */ }
+  }
   // Seite aus einem Bild: neu als JPEG (höchstens maxPx), Größe in PDF-Punkt (ohne Angabe: A4, wenn es ungefähr passt)
-  async function pageFromImage(src, wPt, hPt, maxPx) {
+  async function pageFromImage(src, wPt, hPt, maxPx, lossless) {
     const im = await loadImg(src);
     const k = Math.min(1, (maxPx || 2200) / Math.max(im.naturalWidth, im.naturalHeight));
     const cv = document.createElement('canvas');
@@ -1398,7 +1431,10 @@
       else if (Math.abs(1 / r - a4) / a4 < 0.08) [hPt, wPt] = A4PT;
       else { wPt = A4PT[0]; hPt = A4PT[0] * r; }
     }
-    return { w: wPt, h: hPt, img: cv.toDataURL('image/jpeg', 0.85), px: cv.width, py: cv.height };
+    const page = { w: wPt, h: hPt, img: cv.toDataURL('image/jpeg', lossless ? PAGE_Q : 0.85), px: cv.width, py: cv.height };
+    if (lossless) blueLossless(g, cv, page);
+    freeCanvas(cv);
+    return page;
   }
   async function pagesFromPdf(file, onProgress) {
     await loadScript(PDFJS, 'pdfjsLib');
@@ -1409,7 +1445,7 @@
     for (let i = 1; i <= n; i++) {
       const pg = await pdf.getPage(i);
       const v1 = pg.getViewport({ scale: 1 });
-      const v = pg.getViewport({ scale: Math.min(3, 2200 / Math.max(v1.width, v1.height)) });
+      const v = pg.getViewport({ scale: Math.min(4, PAGE_PX / Math.max(v1.width, v1.height)) });
       const cv = document.createElement('canvas');
       cv.width = Math.round(v.width); cv.height = Math.round(v.height);
       const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
@@ -1426,7 +1462,10 @@
           txt.push({ s: str, x: t[4], y: t[5] - h * 0.8, w: it.width > 0 ? it.width : h * 0.5 * str.length, h, base: t[5] });
         }
       } catch (e) { /* ohne Textschicht: Texterkennung */ }
-      out.push({ w: v1.width, h: v1.height, img: cv.toDataURL('image/jpeg', 0.85), px: cv.width, py: cv.height, txt });
+      const page = { w: v1.width, h: v1.height, img: cv.toDataURL('image/jpeg', PAGE_Q), px: cv.width, py: cv.height, txt };
+      blueLossless(g, cv, page);
+      freeCanvas(cv);
+      out.push(page);
       if (onProgress) onProgress(i / n);
     }
     try { pdf.destroy(); } catch (e) { /* egal */ }
@@ -1461,7 +1500,7 @@
     }
     if (/^image\//.test(file.type) || /\.(jpe?g|png|heic|heif|webp|gif)$/i.test(name)) {
       const url = URL.createObjectURL(file);
-      try { return { title, pages: [await pageFromImage(url, 0, 0, 2200)], fields: [] }; } finally { URL.revokeObjectURL(url); }
+      try { return { title, pages: [await pageFromImage(url, 0, 0, PAGE_PX, true)], fields: [] }; } finally { URL.revokeObjectURL(url); }
     }
     throw new Error('Dateityp');
   }
@@ -1521,11 +1560,13 @@
     }
     if (!comps.length) return none;
     // Buchstaben -> Wörter/Zeilen: nebeneinander, gleiche Höhe
-    const near = (a, b) => {
+    // words: Wörter auf derselben Zeile (weit überlappend) dürfen weiter auseinander stehen – nach „Zelle: “ ist die Lücke
+    // größer, wenn die Punkte des Doppelpunkts im unscharfen Bild nicht mehr als blau zählen
+    const near = (a, b, words) => {
       const ha = a.y1 - a.y0, hb = b.y1 - b.y0;
       const vo = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
       const gap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
-      return vo > 0.3 * Math.min(ha, hb) && gap < 0.9 * Math.max(ha, hb);
+      return vo > 0.3 * Math.min(ha, hb) && gap < (words && vo > 0.6 * Math.min(ha, hb) ? 1.3 : 0.9) * Math.max(ha, hb);
     };
     comps.sort((a, b) => a.x0 - b.x0);
     const par = comps.map((_, i) => i);
@@ -1542,7 +1583,7 @@
     for (let changed = true; changed;) {
       changed = false;
       outer: for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
-        if (near(groups[i], groups[j])) { groups[i] = boxOf(groups[i], groups[j]); groups.splice(j, 1); changed = true; break outer; }
+        if (near(groups[i], groups[j], true)) { groups[i] = boxOf(groups[i], groups[j]); groups.splice(j, 1); changed = true; break outer; }
       }
     }
     // i-Punkte, Umlaut-Punkte, Kommas: kleine Reste an die nächste Zeile hängen
@@ -1625,17 +1666,40 @@
   // Text der blauen Zeilen aus der Textschicht des PDFs (sc = Pixel je Punkt); true, wenn jede Zeile Text bekam
   function blueTextFromPdf(found, txt, img, sc) {
     const { width: W, data: d } = img, core = found.core;
-    const all = found.blocks.flatMap((B) => B.lines);
-    for (const ln of all) { ln.items = []; ln.cover = 0; }
+    const inRow = (l, cy) => cy >= l.y0 - (l.y1 - l.y0) * 0.3 && cy <= l.y1 + (l.y1 - l.y0) * 0.3;
+    const items = [];
     for (const it of txt || []) {
       const x0 = Math.max(0, Math.floor(it.x * sc)), x1 = Math.min(W, Math.ceil((it.x + it.w) * sc));
       const y0 = Math.max(0, Math.floor(it.y * sc)), y1 = Math.min(img.height, Math.ceil((it.base + it.h * 0.22) * sc));
       let blue = 0, dk = 0;
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const k = y * W + x; if (core[k]) blue++; else if (darkPx(d, k * 4)) dk++; }
       if (blue < 4 || blue < 1.5 * dk) continue;
-      const cx = (x0 + x1) / 2, cy = (it.base - it.h * 0.3) * sc;
-      const ln = all.find((l) => cx >= l.x0 - 2 && cx <= l.x1 + 2 && cy >= l.y0 - (l.y1 - l.y0) * 0.3 && cy <= l.y1 + (l.y1 - l.y0) * 0.3);
-      if (ln) { ln.items.push({ s: it.s, x0, x1, h: it.h * sc }); ln.cover += x1 - x0; }
+      items.push({ s: it.s, x0, x1, h: it.h * sc, cy: (it.base - it.h * 0.3) * sc });
+    }
+    // ein Textstück, das über mehrere erkannte Zeilenstücke geht, ist eine Zeile: Stücke zusammenlegen
+    // (sonst bekäme ein Stück den ganzen Text und das andere ihn noch einmal von der Texterkennung)
+    for (const it of items) {
+      const hit = [];
+      for (const B of found.blocks) for (const l of B.lines) {
+        const ov = Math.min(it.x1, l.x1) - Math.max(it.x0, l.x0);
+        if (inRow(l, it.cy) && ov > 0.3 * (l.x1 - l.x0)) hit.push({ B, l });
+      }
+      for (let k = 1; k < hit.length; k++) {
+        const { B, l } = hit[k], A = hit[0];
+        if (l === A.l) continue;
+        Object.assign(A.l, boxOf(A.l, l), { base: Math.max(A.l.base, l.base), cap: Math.max(A.l.cap, l.cap) });
+        Object.assign(A.B, boxOf(A.B, A.l), { xr: Math.max(A.B.xr, B.xr) });
+        B.lines.splice(B.lines.indexOf(l), 1);
+        if (B.lines.length) Object.assign(B, B.lines.reduce((a, b) => boxOf(a, b), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, n: 0 }));
+      }
+    }
+    found.blocks = found.blocks.filter((B) => B.lines.length);
+    const all = found.blocks.flatMap((B) => B.lines);
+    for (const ln of all) { ln.items = []; ln.cover = 0; }
+    for (const it of items) {
+      const cx = (it.x0 + it.x1) / 2;
+      const ln = all.find((l) => cx >= l.x0 - 2 && cx <= l.x1 + 2 && inRow(l, it.cy));
+      if (ln) { ln.items.push(it); ln.cover += it.x1 - it.x0; }
     }
     let ok = true;
     for (const ln of all) {
@@ -1661,7 +1725,8 @@
       o[i] = o[i + 1] = o[i + 2] = v; o[i + 3] = 255;
     }
     g.putImageData(out, 0, 0);
-    const res = await worker.recognize(cv, {}, { text: true, blocks: true });
+    let res;
+    try { res = await worker.recognize(cv, {}, { text: true, blocks: true }); } finally { freeCanvas(cv); }
     const data = (res && res.data) || {};
     const todo = found.blocks.flatMap((B) => B.lines).filter((l) => !l.text);
     for (const l of todo) l.words = [];
@@ -1690,33 +1755,80 @@
     });
     return t.trim();
   }
-  // blaue Schrift in den Kästen (Pixel) entfernen: Pixel durch die Nachbarn links/rechts ersetzen (so bleiben Linien ganz)
+  // Pixel, die höchstens R weit von einer markierten Stelle entfernt sind (schnell: gleitendes Fenster, erst Zeilen, dann Spalten)
+  function dilate(a, w, h, R) {
+    const t = new Uint8Array(w * h), out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      let c = 0;
+      for (let x = 0; x < Math.min(R, w); x++) c += a[o + x];
+      for (let x = 0; x < w; x++) {
+        if (x + R < w) c += a[o + x + R];
+        if (x - R - 1 >= 0) c -= a[o + x - R - 1];
+        t[o + x] = c > 0 ? 1 : 0;
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let c = 0;
+      for (let y = 0; y < Math.min(R, h); y++) c += t[y * w + x];
+      for (let y = 0; y < h; y++) {
+        if (y + R < h) c += t[(y + R) * w + x];
+        if (y - R - 1 >= 0) c -= t[(y - R - 1) * w + x];
+        out[y * w + x] = c > 0 ? 1 : 0;
+      }
+    }
+    return out;
+  }
+  // blaue Schrift in den Kästen (Pixel) entfernen. rects: [x0, y0, x1, y1, R] – R = wie weit um die Schrift herum auch blasse
+  // Reste (Kantenglättung, Unschärfe, JPEG) verschwinden. Dort bleibt nur Gedrucktes (dunkel und farblos), direkt unter der
+  // blauen Schrift auch das nicht; die Lücken werden aus den Nachbarn links/rechts gefüllt (so bleiben Linien ganz).
   function eraseBlue(img, rects) {
     const { width: W, height: H, data: d } = img;
     const m = new Uint8Array(W * H);
     const lum = (i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
-    const tint = (i) => d[i + 2] - Math.max(d[i], d[i + 1]);
+    const chroma = (i) => Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
+    const boxes = [];
     for (const r of rects) {
       const x0 = Math.max(0, Math.floor(r[0])), y0 = Math.max(0, Math.floor(r[1])), x1 = Math.min(W, Math.ceil(r[2])), y1 = Math.min(H, Math.ceil(r[3]));
-      if (x1 - x0 < 3 || y1 - y0 < 3) continue;
-      // Papier am Rand des Kastens: so blau und so hell ist hier der Untergrund (Fotos: gelbliches, graues Papier)
-      const et = [], el_ = [];
-      for (let x = x0; x < x1; x += 2) for (const y of [y0, y1 - 1]) { const i = (y * W + x) * 4; et.push(tint(i)); el_.push(lum(i)); }
-      const bt = median(et), bl = median(el_);
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-        if (!inkBlue(d, (y * W + x) * 4)) continue;
-        // Kern + 1 px immer; bis 3 px dunkler Saum (Unschärfe), bis 6 px blasser blauer Saum (Kantenglättung, JPEG)
-        for (let dy = -6; dy <= 6; dy++) {
-          const ny = y + dy; if (ny < y0 || ny >= y1) continue;
-          for (let dx = -6; dx <= 6; dx++) {
-            const nx = x + dx; if (nx < x0 || nx >= x1) continue;
-            const k = ny * W + nx;
-            if (m[k]) continue;
-            const ad = Math.max(Math.abs(dx), Math.abs(dy));
-            if (ad <= 1 || tint(k * 4) > bt + 4 || (ad <= 3 && lum(k * 4) < bl - 14)) m[k] = 1;
-          }
+      const rw = x1 - x0, rh = y1 - y0;
+      if (rw < 3 || rh < 3) continue;
+      const R = Math.max(2, Math.min(16, Math.round(r[4] || 6)));
+      // Papier am Rand des Kastens: diese Farbe hat hier der Untergrund (Fotos: gelbliches, graues Papier)
+      const er = [], eg = [], eb = [];
+      const take = (k) => { er.push(d[k * 4]); eg.push(d[k * 4 + 1]); eb.push(d[k * 4 + 2]); };
+      for (let x = x0; x < x1; x += 2) { take(y0 * W + x); take((y1 - 1) * W + x); }
+      for (let y = y0; y < y1; y += 2) { take(y * W + x0); take(y * W + x1 - 1); }
+      const paper = [median(er), median(eg), median(eb)], bl = paper[0] * 0.3 + paper[1] * 0.59 + paper[2] * 0.11;
+      const core = new Uint8Array(rw * rh);
+      for (let y = 0; y < rh; y++) for (let x = 0, k = (y0 + y) * W + x0; x < rw; x++, k++) if (inkBlue(d, k * 4)) core[y * rw + x] = 1;
+      const near = dilate(core, rw, rh, R), ring = dilate(core, rw, rh, 1);
+      // gedruckt = dunkel und wirklich farblos; unscharfe blaue Schrift im JPEG ist oft nur noch grau-bläulich, die muss weg
+      const keep = new Uint8Array(rw * rh), stack = [];
+      for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+        const j = y * rw + x;
+        if (!near[j]) continue;
+        const k = (y0 + y) * W + x0 + x, i = k * 4;
+        if (!ring[j] && lum(i) < bl - 80 && chroma(i) < 32 && d[i + 2] - d[i] < 16) keep[j] = 1; else m[k] = 1;
+      }
+      // Gedrucktes bleibt nur, wenn es über die Stelle der blauen Schrift hinausgeht (Linie, Tabellenrand, gedruckter Text);
+      // graue Krümel mitten in der Schrift sind Reste von ihr
+      const seen = new Uint8Array(rw * rh);
+      for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+        const j = y * rw + x;
+        if (!keep[j]) continue;
+        if (x === 0 || y === 0 || x === rw - 1 || y === rh - 1 || !near[j - 1] || !near[j + 1] || !near[j - rw] || !near[j + rw]) { seen[j] = 1; stack.push(j); }
+      }
+      while (stack.length) {
+        const j = stack.pop(), x = j % rw, y = (j - x) / rw;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= rw || ny >= rh) continue;
+          const q = ny * rw + nx;
+          if (keep[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
         }
       }
+      for (let j = 0; j < rw * rh; j++) if (keep[j] && !seen[j]) { const x = j % rw, y = (j - x) / rw; m[(y0 + y) * W + x0 + x] = 1; }
+      boxes.push([x0, y0, x1, y1, bl, paper]);
     }
     for (let y = 0; y < H; y++) {
       let x = 0;
@@ -1741,27 +1853,26 @@
         x = e;
       }
     }
-    // weißes (digitales) Blatt: das leise JPEG-Rauschen, wo die Schrift war, ganz weiß machen
-    for (const r of rects) {
-      const x0 = Math.max(0, Math.floor(r[0])), y0 = Math.max(0, Math.floor(r[1])), x1 = Math.min(W, Math.ceil(r[2])), y1 = Math.min(H, Math.ceil(r[3]));
-      if (x1 - x0 < 3 || y1 - y0 < 3) continue;
-      const edge = [];
-      for (let x = x0; x < x1; x += 2) edge.push(lum((y0 * W + x) * 4), lum(((y1 - 1) * W + x) * 4));
-      if (median(edge) < 250) continue;
+    // was an Stelle der Schrift fast wie Papier aussieht, bekommt genau die Papierfarbe (keine blassen Reste);
+    // auf weißem (digitalem) Papier wird auch das leise JPEG-Rauschen daneben weiß
+    for (const [x0, y0, x1, y1, bl, paper] of boxes) {
+      const white = Math.min(...paper) >= 248;
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-        const i = (y * W + x) * 4;
-        if (Math.min(d[i], d[i + 1], d[i + 2]) > 232 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 14) d[i] = d[i + 1] = d[i + 2] = 255;
+        const k = y * W + x, i = k * 4, lo = Math.min(d[i], d[i + 1], d[i + 2]), ch = Math.max(d[i], d[i + 1], d[i + 2]) - lo;
+        if (m[k] ? lum(i) > bl - 34 : white && lo > 232 && ch < 14) { d[i] = paper[0]; d[i + 1] = paper[1]; d[i + 2] = paper[2]; }
       }
     }
   }
-  // Bild der Seite ohne die blaue Schrift der Felder (rects in Punkt)
-  async function cleanedImg(src, p, rectsPt) {
-    const { g, img } = await pixelsOf(src);
-    const sc = img.width / p.w;
-    eraseBlue(img, rectsPt.map((r) => [r[0] * sc, r[1] * sc, (r[0] + r[2]) * sc, (r[1] + r[3]) * sc]));
+  // Bild der Seite ohne die blaue Schrift der Felder (rects in Punkt: [x, y, w, h, Rand um die Schrift])
+  function cleanPixels(px, p, rectsPt) {
+    const { g, img } = px, sc = img.width / p.w;
+    eraseBlue(img, rectsPt.map((r) => [r[0] * sc, r[1] * sc, (r[0] + r[2]) * sc, (r[1] + r[3]) * sc, r[4] > 0 ? r[4] * sc : 6]));
     g.putImageData(img, 0, 0);
-    return g.canvas.toDataURL('image/jpeg', 0.9);
+    const out = g.canvas.toDataURL('image/jpeg', PAGE_Q);
+    freeCanvas(g.canvas);
+    return out;
   }
+  const cleanedImg = async (src, p, rectsPt) => cleanPixels(await pixelsOf(src), p, rectsPt);
   // Blatt mit blauer Schrift -> Felder; die Seiten bekommen das Bild ohne Blau (das Original bleibt in p.orig)
   async function readBlue(sh, onProgress) {
     const fields = [];
@@ -1771,36 +1882,46 @@
         const p = sh.pages[pi];
         const prog = (f) => { if (onProgress) onProgress((pi + f) / sh.pages.length); };
         prog(0);
-        const { img } = await pixelsOf(p.img);
-        const found = findBlue(img);
-        if (!found.blocks.length) continue;
-        const sc = img.width / p.w, k = 1 / sc;
-        if (!blueTextFromPdf(found, p.txt, img, sc)) {
-          if (!worker) {
-            await loadScript(TESS, 'Tesseract');
-            worker = await root.Tesseract.createWorker('deu', 1, { logger: (m) => { if (m && m.status === 'recognizing text') prog(0.1 + 0.85 * (m.progress || 0)); } });
+        // verlustfreies Bild (PDF, Foto), sonst das JPEG
+        const src = p.src || p.img;
+        const px = await pixelsOf(src), { img } = px;
+        try {
+          const found = findBlue(img);
+          if (!found.blocks.length) continue;
+          const sc = img.width / p.w, k = 1 / sc;
+          if (!blueTextFromPdf(found, p.txt, img, sc)) {
+            if (!worker) {
+              await loadScript(TESS, 'Tesseract');
+              worker = await root.Tesseract.createWorker('deu', 1, { logger: (m) => { if (m && m.status === 'recognizing text') prog(0.1 + 0.85 * (m.progress || 0)); } });
+            }
+            await blueTextFromOcr(found, img, worker);
           }
-          await blueTextFromOcr(found, img, worker);
-        }
-        const rects = [];
-        for (const B of found.blocks) {
-          const text = blockText(B);
-          if (!text) continue;
-          const pad = B.cap * 0.45;
-          const x = B.x0 - 2, y = B.y0 - pad, l0 = B.lines[0];
-          const bottom = B.y1 + pad * 0.6 + B.extra * B.pitch;
-          const f = { p: pi, x: x * k, y: y * k, w: (B.xr - x) * k, h: (bottom - y) * k, text, kind: B.pitch ? 'line' : 'box', size: B.cap * 1.05 * k, base: (l0.base - y) * k };
-          if (B.pitch) f.pitch = B.pitch * k;
-          f.blue = [(B.x0 - 8) * k, (B.y0 - 8) * k, (B.x1 - B.x0 + 16) * k, (B.y1 - B.y0 + 16) * k];
-          fields.push(f);
-          rects.push(f.blue);
-        }
-        if (rects.length) { p.orig = p.img; p.img = await cleanedImg(p.orig, p, rects); }
+          const rects = [];
+          for (const B of found.blocks) {
+            const text = blockText(B);
+            if (!text) continue;
+            const pad = B.cap * 0.45;
+            const x = B.x0 - 2, y = B.y0 - pad, l0 = B.lines[0];
+            const bottom = B.y1 + pad * 0.6 + B.extra * B.pitch;
+            const f = { p: pi, x: x * k, y: y * k, w: (B.xr - x) * k, h: (bottom - y) * k, text, kind: B.pitch ? 'line' : 'box', size: B.cap * 1.05 * k, base: (l0.base - y) * k };
+            if (B.pitch) f.pitch = B.pitch * k;
+            // was vom Blatt weg muss: die blaue Schrift und ein Rand R um sie herum (blasse Reste), alles in Punkt
+            const R = Math.max(4, Math.min(18, Math.round(B.cap * 0.45))), mg = R + 3;
+            f.blue = [(B.x0 - mg) * k, (B.y0 - mg) * k, (B.x1 - B.x0 + 2 * mg) * k, (B.y1 - B.y0 + 2 * mg) * k, R * k];
+            fields.push(f);
+            rects.push(f.blue);
+          }
+          if (rects.length) {
+            // Original fürs Zurückholen (Feld gelöscht): verlustfrei, solange es nicht zu groß wird
+            p.orig = src.length < 4e6 ? src : px.cv.toDataURL('image/jpeg', 0.95);
+            p.img = cleanPixels(px, p, rects);
+          }
+        } finally { freeCanvas(px.cv); }
         prog(1);
       }
     } finally {
       if (worker) worker.terminate();
-      for (const p of sh.pages) delete p.txt;
+      for (const p of sh.pages) { delete p.txt; delete p.src; }
     }
     return fields;
   }

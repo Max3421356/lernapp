@@ -568,8 +568,9 @@
   }
 
   // ---------- Was ist neu: einmal pro Neuigkeit, nur für Leute, die die App schon benutzt haben ----------
-  const NEWS = { id: '2026-12-14', items: [
-    ['pencil', '#2F6FDE', 'Arbeitsblatt von der KI', 'Lass ein Arbeitsblatt von einer KI in blauer Schrift ausfüllen und öffne es unter Handschrift → Arbeitsblatt. Die blaue Schrift wird zu deiner Handschrift, der Rest des Blatts bleibt gleich – fertig für GoodNotes.'],
+  const NEWS = { id: '2026-12-15', items: [
+    ['pencil', '#2F6FDE', 'Neue Zeichen für deine Schrift', 'Unter Handschrift kannst du jetzt auch § € $ & @ # * < > [ ] ° ² ³ schreiben – zum Beispiel für § 433 BGB oder x². Tippe auf „Noch 14 Zeichen schreiben“.'],
+    ['cards', '#2C7A7B', 'Arbeitsblatt sauberer', 'Die Handschrift sitzt jetzt genau auf der Linie und im Kästchen, wo die blaue Schrift war. Von der blauen Schrift bleiben keine blassen Reste mehr, und das Blatt ist schärfer – auch in GoodNotes.'],
   ] };
   function openNews() {
     closeMenu();

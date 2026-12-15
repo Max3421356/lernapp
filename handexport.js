@@ -323,8 +323,9 @@
       : [paperOps(doc.paper, W / SCALE, H / SCALE)];
     const paperPdf = await buildPdf(bgPages, doc.size, false, '');
     // 6: Anhang hinzugefügt
+    // 12 = Seitenbereich {erste Seite, Anzahl Seiten}: alle Seiten des PDFs (sonst fehlen bei mehrseitigen Blättern Hintergründe)
     ev(aid, 6, new Msg().bytes(1, aid).bytes(2, aid).int(5, paperPdf.length).bytes(6, did)
-      .f64(10, now + 8).bytes(11, uuid()).bytes(12, new Msg().int(1, 1).int(2, 1)).int(14, device).int(15, tick()).int(16, VERSION));
+      .f64(10, now + 8).bytes(11, uuid()).bytes(12, new Msg().int(1, 1).int(2, bgPages.length)).int(14, device).int(15, tick()).int(16, VERSION));
 
     // 2: Papier-Ebene (Vorlage): Feld 4 = Anhang, 5 = Seite im PDF (ab 1), 8 = Seitengröße
     const std = [834.24, 1078.825];
